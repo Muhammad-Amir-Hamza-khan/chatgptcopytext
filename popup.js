@@ -8,6 +8,7 @@
     const statusEl = document.getElementById("status");
 
     let capturedHtml = "";
+    let activeWindowId = undefined;
     let webPreviewIframe = null;
 
     const isExtension =
@@ -428,6 +429,8 @@
                     throw new Error("No active tab found.");
                 }
 
+                activeWindowId = tab.windowId;
+
                 if (
                     tab.url &&
                     /^(chrome|edge|about|chrome-extension):/i.test(tab.url)
@@ -524,8 +527,9 @@
             }
 
             enableActions();
+            const kb = Math.max(1, Math.round(capturedHtml.length / 1024));
             setStatusText(
-                "Answer captured! Choose Download HTML, Print / Save as PDF, or Share."
+                `Answer captured (${kb} KB). Choose Download HTML, Print / Save as PDF, or Share.`
             );
         } catch (error) {
             setStatusText(`Capture failed: ${error.message}`);
@@ -537,13 +541,39 @@
     downloadBtn.addEventListener("click", () => {
         if (!capturedHtml) return;
 
+        const filename = `chatgpt-answer-${Date.now()}.html`;
         const blob = new Blob([capturedHtml], {
             type: "text/html;charset=utf-8"
         });
+
+        if (isExtension && chrome.downloads && chrome.downloads.download) {
+            const reader = new FileReader();
+            reader.onload = () => {
+                chrome.downloads.download(
+                    {
+                        url: reader.result,
+                        filename,
+                        saveAs: false
+                    },
+                    () => {
+                        if (chrome.runtime.lastError) {
+                            setStatusText(
+                                `Download failed: ${chrome.runtime.lastError.message}`
+                            );
+                        } else {
+                            setStatusText("HTML downloaded.");
+                        }
+                    }
+                );
+            };
+            reader.readAsDataURL(blob);
+            return;
+        }
+
         const url = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = url;
-        link.download = `chatgpt-answer-${Date.now()}.html`;
+        link.download = filename;
         document.body.appendChild(link);
         link.click();
         link.remove();
@@ -564,9 +594,13 @@
                         );
                         return;
                     }
-                    chrome.tabs.create({
+                    const createOpts = {
                         url: chrome.runtime.getURL("viewer.html?autoprint=1")
-                    });
+                    };
+                    if (typeof activeWindowId === "number") {
+                        createOpts.windowId = activeWindowId;
+                    }
+                    chrome.tabs.create(createOpts);
                     setStatusText("Opened PDF Print Preview tab.");
                 }
             );

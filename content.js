@@ -957,32 +957,59 @@ function findLatestAssistantElement() {
         }
     }
 
-    // Priority 5: Generic logged-out / incognito <main> rich response block heuristic
+    // Priority 5: Generic logged-out / incognito <main> rich response turn heuristic
     const mainEl = document.querySelector('main, [role="main"]');
     if (mainEl) {
-        const richBlocks = [...mainEl.querySelectorAll("div, section, article")].filter(el => {
+        const composerForm = mainEl.querySelector("form");
+        const isBeforeComposer = el => {
+            if (!composerForm) return true;
+            if (composerForm.contains(el) || el.contains(composerForm)) return false;
+            return Boolean(
+                composerForm.compareDocumentPosition(el) &
+                    Node.DOCUMENT_POSITION_PRECEDING
+            );
+        };
+        const isDisclaimer = txt =>
+            /chatgpt can make mistakes|terms of use|privacy policy|log in|sign up/i.test(
+                txt
+            ) && txt.length < 220;
+
+        // First look for a scrollable thread container with multiple turn children above the form.
+        const allCandidates = [
+            ...mainEl.querySelectorAll("article, section, div")
+        ].filter(el => {
+            if (!isBeforeComposer(el)) return false;
             if (isInsideChromeOrUser(el)) return false;
-            if (el.closest("form, nav, header, footer, [contenteditable='true']")) return false;
-            if (el.querySelector("form, textarea, [contenteditable='true']")) return false;
+            if (el.closest("form, nav, header, footer, [contenteditable='true']"))
+                return false;
             if (!hasMeaningfulContent(el)) return false;
             const cls = typeof el.className === "string" ? el.className : "";
-            if (/\b(justify-end|items-end|self-end|ml-auto)\b/.test(cls)) return false;
+            if (/\b(justify-end|items-end|self-end|ml-auto)\b/.test(cls))
+                return false;
+            const txt = (el.textContent || "").trim();
+            if (isDisclaimer(txt)) return false;
             const hasRichChild = Boolean(
-                el.querySelector("p, ul, ol, table, pre, math, canvas, img, h1, h2, h3, h4")
+                el.querySelector(
+                    "p, ul, ol, table, pre, math, canvas, img, svg, h1, h2, h3, h4"
+                )
             );
-            const textLen = (el.textContent || "").trim().length;
-            return hasRichChild && textLen >= 20;
+            return hasRichChild && txt.length >= 15;
         });
 
-        // Prefer the deepest/most specific last block rather than an outer page wrapper.
-        const leafish = richBlocks.filter(
-            el => !richBlocks.some(other => other !== el && el.contains(other))
-        );
-        if (leafish.length > 0) {
-            return leafish[leafish.length - 1];
+        // Pick a turn-level block: prefer blocks whose children are prose/media rather than an entire thread wrapper.
+        const turnLevel = allCandidates.filter(el => {
+            const nestedTurns = allCandidates.filter(
+                other => other !== el && el.contains(other)
+            );
+            // Allow inner formatting children (like <pre> wrappers) but reject giant wrappers containing multiple distinct turns.
+            return nestedTurns.length <= 4;
+        });
+
+        if (turnLevel.length > 0) {
+            return turnLevel[turnLevel.length - 1];
         }
-        if (richBlocks.length > 0) {
-            return richBlocks[richBlocks.length - 1];
+        if (allCandidates.length > 0) {
+            return allCandidates[allCandidates.length - 1];
         }
     }
 
