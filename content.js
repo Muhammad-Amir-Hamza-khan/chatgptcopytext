@@ -439,56 +439,130 @@ function hasMeaningfulContent(el) {
     return Boolean(el.querySelector("img, canvas, svg, table, pre, math"));
 }
 
-function isUserTurn(el) {
-    if (!el) return false;
+function querySelectorAllDeep(selector, root = document) {
+    const results = [];
+    const seen = new Set();
+
+    function visit(node) {
+        if (!node || typeof node.querySelectorAll !== "function") return;
+        let matches = [];
+        try {
+            matches = node.querySelectorAll(selector);
+        } catch {
+            return;
+        }
+        for (const el of matches) {
+            if (!seen.has(el)) {
+                seen.add(el);
+                results.push(el);
+            }
+        }
+        const allElements = node.querySelectorAll("*");
+        for (const el of allElements) {
+            if (el.shadowRoot) {
+                visit(el.shadowRoot);
+            }
+        }
+    }
+
+    visit(root);
+    return results;
+}
+
+function isInsideChromeOrUser(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return true;
     if (
         el.matches(
-            '[data-message-author-role="user"], [data-turn="user"], form, nav, aside, header'
+            '[data-message-author-role="user"], [data-turn="user"], form, nav, header'
         )
     ) {
         return true;
     }
     if (
         el.closest(
-            '[data-message-author-role="user"], [data-turn="user"], form, nav, aside'
+            '[data-message-author-role="user"], [data-turn="user"], form, nav'
         )
     ) {
         return true;
     }
-    return Boolean(
+    return false;
+}
+
+function isPureUserContainer(el) {
+    if (isInsideChromeOrUser(el)) return true;
+    const hasUser = Boolean(
         el.querySelector('[data-message-author-role="user"], [data-turn="user"]')
     );
+    const hasAssistant = Boolean(
+        el.querySelector(
+            '[data-message-author-role="assistant"], [data-turn="assistant"], .markdown, .prose'
+        )
+    );
+    return hasUser && !hasAssistant;
+}
+
+function findByChatGptHeading() {
+    const headings = querySelectorAllDeep(
+        'h1, h2, h3, h4, h5, h6, [class*="sr-only"]'
+    );
+    const matches = [];
+    for (const h of headings) {
+        const txt = (h.textContent || "").trim().toLowerCase();
+        if (txt.startsWith("chatgpt said") || txt === "assistant") {
+            const container =
+                h.closest(
+                    '[data-message-author-role="assistant"], [data-turn="assistant"], [data-testid^="conversation-turn-"], article'
+                ) || h.parentElement;
+            if (container && hasMeaningfulContent(container)) {
+                matches.push(container);
+            }
+        }
+    }
+    return matches.length > 0 ? matches[matches.length - 1] : null;
 }
 
 function findLatestAssistantElement() {
-    const selectorGroups = [
+    // Priority 1: Explicit assistant attributes (do NOT reject if nested cleanly)
+    const directSelectors = [
         RESPONSE_SELECTOR,
         '[data-turn="assistant"]',
-        '.agent-turn',
-        'article[data-testid^="conversation-turn-"]',
-        '[data-testid^="conversation-turn-"]',
-        '.markdown.prose',
-        '.markdown',
-        'main article',
-        '[role="main"] article'
+        '.agent-turn'
     ];
-
-    for (const selector of selectorGroups) {
-        let candidates = [];
-        try {
-            candidates = [...document.querySelectorAll(selector)];
-        } catch {
-            continue;
-        }
-        const valid = candidates.filter(
-            el => !isUserTurn(el) && hasMeaningfulContent(el)
+    for (const selector of directSelectors) {
+        const valid = querySelectorAllDeep(selector).filter(
+            el => !isInsideChromeOrUser(el) && hasMeaningfulContent(el)
         );
         if (valid.length > 0) {
             return valid[valid.length - 1];
         }
     }
 
-    // Fallback: if the user selected part of the answer on the page, capture its container element.
+    // Priority 2: Accessibility heading ("ChatGPT said:") used in modern ChatGPT DOM
+    const byHeading = findByChatGptHeading();
+    if (byHeading) return byHeading;
+
+    // Priority 3: Message IDs, markdown/prose blocks, and conversation turns
+    const fallbackSelectors = [
+        '[data-message-id]',
+        '.markdown.prose',
+        '.markdown',
+        '.prose',
+        'article[data-testid^="conversation-turn-"]',
+        '[data-testid^="conversation-turn-"]',
+        'main article',
+        '[role="main"] article'
+    ];
+
+    for (const selector of fallbackSelectors) {
+        const valid = querySelectorAllDeep(selector).filter(
+            el => !isPureUserContainer(el) && hasMeaningfulContent(el)
+        );
+        if (valid.length > 0) {
+            return valid[valid.length - 1];
+        }
+    }
+
+    // Priority 4: Active text/element selection fallback
     const selection = window.getSelection && window.getSelection();
     if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
         const range = selection.getRangeAt(0);
@@ -513,8 +587,13 @@ async function captureAnswer() {
     const original = findLatestAssistantElement();
 
     if (!original) {
+        const roles = querySelectorAllDeep("[data-message-author-role]")
+            .map(el => el.getAttribute("data-message-author-role"))
+            .join(",");
+        const turns = querySelectorAllDeep('[data-testid^="conversation-turn-"]').length;
+        const articles = querySelectorAllDeep("article").length;
         throw new Error(
-            `No assistant answer found on ${location.hostname || "this page"}. Wait for ChatGPT to finish replying (or highlight the answer) and try again.`
+            `No assistant answer found on ${location.hostname || "this page"} (roles=[${roles || "none"}], turns=${turns}, articles=${articles}). Wait for ChatGPT to finish replying or highlight the answer and try again.`
         );
     }
 
