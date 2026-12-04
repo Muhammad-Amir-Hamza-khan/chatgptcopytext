@@ -1,3 +1,5 @@
+let lastCapturedHtml = "";
+
 chrome.runtime.onInstalled.addListener(() => {
     chrome.storage.local.set({
         responseClonerInstalled: true
@@ -5,7 +7,20 @@ chrome.runtime.onInstalled.addListener(() => {
 });
 
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (!message || !message.url) return;
+    if (!message) return;
+
+    if (message.action === "SET_LAST_HTML") {
+        lastCapturedHtml = typeof message.html === "string" ? message.html : "";
+        sendResponse({ ok: true });
+        return;
+    }
+
+    if (message.action === "GET_LAST_HTML") {
+        sendResponse({ ok: true, html: lastCapturedHtml });
+        return;
+    }
+
+    if (!message.url) return;
 
     if (message.action === "FETCH_TEXT") {
         fetch(message.url)

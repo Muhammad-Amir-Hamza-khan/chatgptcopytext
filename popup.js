@@ -526,10 +526,37 @@
                 }
             }
 
+            if (isExtension && chrome.runtime && chrome.runtime.sendMessage) {
+                try {
+                    chrome.runtime.sendMessage({
+                        action: "SET_LAST_HTML",
+                        html: capturedHtml
+                    });
+                } catch {
+                    // Ignore background cache errors.
+                }
+            }
+
             enableActions();
             const kb = Math.max(1, Math.round(capturedHtml.length / 1024));
+            let snippet = "";
+            try {
+                const parsed = new DOMParser().parseFromString(
+                    capturedHtml,
+                    "text/html"
+                );
+                const rawText = (parsed.body && parsed.body.textContent
+                    ? parsed.body.textContent
+                    : ""
+                )
+                    .replace(/\s+/g, " ")
+                    .trim();
+                snippet = rawText ? ` — "${rawText.slice(0, 60)}${rawText.length > 60 ? "..." : ""}"` : "";
+            } catch {
+                snippet = "";
+            }
             setStatusText(
-                `Answer captured (${kb} KB). Choose Download HTML, Print / Save as PDF, or Share.`
+                `Answer captured (${kb} KB${snippet}). Choose Download HTML, Print / Save as PDF, or Share.`
             );
         } catch (error) {
             setStatusText(`Capture failed: ${error.message}`);
@@ -537,6 +564,18 @@
             captureBtn.disabled = false;
         }
     });
+
+    function triggerAnchorDownload(blob, filename) {
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        setStatusText("HTML downloaded.");
+    }
 
     downloadBtn.addEventListener("click", () => {
         if (!capturedHtml) return;
@@ -546,7 +585,12 @@
             type: "text/html;charset=utf-8"
         });
 
-        if (isExtension && chrome.downloads && chrome.downloads.download) {
+        if (
+            isExtension &&
+            chrome.downloads &&
+            chrome.downloads.download &&
+            capturedHtml.length < 1500000
+        ) {
             const reader = new FileReader();
             reader.onload = () => {
                 chrome.downloads.download(
@@ -557,9 +601,7 @@
                     },
                     () => {
                         if (chrome.runtime.lastError) {
-                            setStatusText(
-                                `Download failed: ${chrome.runtime.lastError.message}`
-                            );
+                            triggerAnchorDownload(blob, filename);
                         } else {
                             setStatusText("HTML downloaded.");
                         }
@@ -570,38 +612,28 @@
             return;
         }
 
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = filename;
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setStatusText("HTML downloaded.");
+        triggerAnchorDownload(blob, filename);
     });
 
     printBtn.addEventListener("click", () => {
         if (!capturedHtml) return;
 
         if (isExtension && chrome.storage && chrome.storage.local) {
+            const openViewer = () => {
+                const createOpts = {
+                    url: chrome.runtime.getURL("viewer.html?autoprint=1")
+                };
+                if (typeof activeWindowId === "number") {
+                    createOpts.windowId = activeWindowId;
+                }
+                chrome.tabs.create(createOpts);
+                setStatusText("Opened PDF Print Preview tab.");
+            };
+
             chrome.storage.local.set(
                 { responseClonerLastHtml: capturedHtml },
                 () => {
-                    if (chrome.runtime.lastError) {
-                        setStatusText(
-                            `Could not open PDF preview: ${chrome.runtime.lastError.message}`
-                        );
-                        return;
-                    }
-                    const createOpts = {
-                        url: chrome.runtime.getURL("viewer.html?autoprint=1")
-                    };
-                    if (typeof activeWindowId === "number") {
-                        createOpts.windowId = activeWindowId;
-                    }
-                    chrome.tabs.create(createOpts);
-                    setStatusText("Opened PDF Print Preview tab.");
+                    openViewer();
                 }
             );
             return;

@@ -958,58 +958,101 @@ function findLatestAssistantElement() {
     }
 
     // Priority 5: Generic logged-out / incognito <main> rich response turn heuristic
-    const mainEl = document.querySelector('main, [role="main"]');
+    const mainEl = document.querySelector('main, [role="main"]') || document.body;
     if (mainEl) {
-        const composerForm = mainEl.querySelector("form");
-        const isBeforeComposer = el => {
-            if (!composerForm) return true;
-            if (composerForm.contains(el) || el.contains(composerForm)) return false;
-            return Boolean(
-                composerForm.compareDocumentPosition(el) &
-                    Node.DOCUMENT_POSITION_PRECEDING
-            );
-        };
         const isDisclaimer = txt =>
             /chatgpt can make mistakes|terms of use|privacy policy|log in|sign up/i.test(
                 txt
-            ) && txt.length < 220;
+            ) && txt.length < 240;
 
-        // First look for a scrollable thread container with multiple turn children above the form.
-        const allCandidates = [
-            ...mainEl.querySelectorAll("article, section, div")
-        ].filter(el => {
-            if (!isBeforeComposer(el)) return false;
+        const isValidContentEl = el => {
+            if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
             if (isInsideChromeOrUser(el)) return false;
-            if (el.closest("form, nav, header, footer, [contenteditable='true']"))
-                return false;
-            if (!hasMeaningfulContent(el)) return false;
-            const cls = typeof el.className === "string" ? el.className : "";
-            if (/\b(justify-end|items-end|self-end|ml-auto)\b/.test(cls))
-                return false;
-            const txt = (el.textContent || "").trim();
-            if (isDisclaimer(txt)) return false;
-            const hasRichChild = Boolean(
-                el.querySelector(
-                    "p, ul, ol, table, pre, math, canvas, img, svg, h1, h2, h3, h4"
+            if (
+                el.closest(
+                    "form, nav, header, footer, [contenteditable='true'], [role='dialog']"
                 )
-            );
-            return hasRichChild && txt.length >= 15;
-        });
+            ) {
+                return false;
+            }
+            if (el.querySelector("form, textarea, [contenteditable='true']")) {
+                return false;
+            }
+            if (!hasMeaningfulContent(el)) return false;
+            const txt = (el.textContent || "").trim();
+            if (txt.length < 2 && !el.querySelector("img, canvas, svg, math")) {
+                return false;
+            }
+            if (isDisclaimer(txt)) return false;
+            return true;
+        };
 
-        // Pick a turn-level block: prefer blocks whose children are prose/media rather than an entire thread wrapper.
-        const turnLevel = allCandidates.filter(el => {
-            const nestedTurns = allCandidates.filter(
-                other => other !== el && el.contains(other)
-            );
-            // Allow inner formatting children (like <pre> wrappers) but reject giant wrappers containing multiple distinct turns.
-            return nestedTurns.length <= 4;
-        });
+        // Find the last substantial content leaf (paragraph, list, table, code, math, canvas, image, heading)
+        const contentLeaves = [
+            ...mainEl.querySelectorAll(
+                "p, ul, ol, table, pre, math, canvas, img, h1, h2, h3, h4"
+            )
+        ].filter(isValidContentEl);
 
-        if (turnLevel.length > 0) {
-            return turnLevel[turnLevel.length - 1];
-        }
-        if (allCandidates.length > 0) {
-            return allCandidates[allCandidates.length - 1];
+        if (contentLeaves.length > 0) {
+            let current = contentLeaves[contentLeaves.length - 1];
+
+            // Walk up to the turn container (stop before wrapping the whole thread or <form>)
+            while (
+                current.parentElement &&
+                current.parentElement !== mainEl &&
+                current.parentElement !== document.body
+            ) {
+                const parent = current.parentElement;
+                if (
+                    parent.querySelector("form, textarea, [contenteditable='true']") ||
+                    parent.matches("form, nav, header, footer")
+                ) {
+                    break;
+                }
+                const cls = typeof parent.className === "string" ? parent.className : "";
+                if (/\b(justify-end|items-end|self-end|ml-auto)\b/.test(cls)) {
+                    break;
+                }
+                // Stop if parent is the scrollable conversation thread containing multiple distinct turn blocks
+                const ps = getComputedStyle(parent);
+                if (
+                    (ps.overflowY === "auto" || ps.overflowY === "scroll") &&
+                    parent.children.length >= 2
+                ) {
+                    break;
+                }
+                // Stop if parent has multiple sizable children and current already captures a rich multi-element turn
+                const sizableChildren = [...parent.children].filter(
+                    ch =>
+                        !ch.matches("form, nav, header, footer") &&
+                        hasMeaningfulContent(ch) &&
+                        (ch.textContent || "").trim().length >= 15
+                );
+                if (
+                    sizableChildren.length >= 2 &&
+                    (current.textContent || "").trim().length >= 30 &&
+                    current.querySelector("p, ul, ol, table, pre, math, canvas, img")
+                ) {
+                    // Check if a sibling looks like a separate prompt/turn (e.g. user bubble or earlier turn)
+                    const hasSeparateTurnSibling = sizableChildren.some(ch => {
+                        if (ch === current) return false;
+                        const cCls = typeof ch.className === "string" ? ch.className : "";
+                        return (
+                            /\b(justify-end|items-end|self-end|ml-auto)\b/.test(cCls) ||
+                            Boolean(ch.querySelector('[data-message-author-role="user"]'))
+                        );
+                    });
+                    if (hasSeparateTurnSibling) {
+                        break;
+                    }
+                }
+                current = parent;
+            }
+
+            if (hasMeaningfulContent(current)) {
+                return current;
+            }
         }
     }
 

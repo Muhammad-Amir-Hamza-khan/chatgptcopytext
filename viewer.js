@@ -75,7 +75,18 @@
 
     if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {
         chrome.storage.local.get(["responseClonerLastHtml"], result => {
-            loadHtml(result.responseClonerLastHtml || "");
+            const stored = result && result.responseClonerLastHtml;
+            if (stored) {
+                loadHtml(stored);
+                return;
+            }
+            if (chrome.runtime && chrome.runtime.sendMessage) {
+                chrome.runtime.sendMessage({ action: "GET_LAST_HTML" }, res => {
+                    loadHtml((res && res.html) || "");
+                });
+            } else {
+                loadHtml("");
+            }
         });
     } else {
         loadHtml("");
