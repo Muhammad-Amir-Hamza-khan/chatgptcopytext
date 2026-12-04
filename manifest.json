@@ -13,6 +13,7 @@
     "host_permissions": [
         "https://chatgpt.com/*",
         "https://chat.openai.com/*",
+        "https://cdn.oaistatic.com/*",
         "https://oqlxjypmflilkfkxgrmn.supabase.co/*",
         "http://localhost:3000/*"
     ],
