@@ -3,6 +3,7 @@
     "name": "ResponseCloner",
     "version": "1.0.0",
     "description": "Capture, preserve, download and share complete ChatGPT answers.",
+    "incognito": "spanning",
     "permissions": [
         "activeTab",
         "downloads",

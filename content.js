@@ -916,10 +916,14 @@ function findLatestAssistantElement() {
     if (byHeading) return byHeading;
 
     const fallbackSelectors = [
+        '[data-testid*="assistant"]',
         "[data-message-id]",
         ".markdown.prose",
         ".markdown",
         ".prose",
+        'main [class*="markdown"]',
+        'main [class*="prose"]',
+        '[data-testid*="message"]',
         'article[data-testid^="conversation-turn-"]',
         '[data-testid^="conversation-turn-"]',
         "main article",
@@ -935,6 +939,7 @@ function findLatestAssistantElement() {
         }
     }
 
+    // Priority 4: Active text/element selection fallback
     const selection = window.getSelection && window.getSelection();
     if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
         const range = selection.getRangeAt(0);
@@ -952,6 +957,35 @@ function findLatestAssistantElement() {
         }
     }
 
+    // Priority 5: Generic logged-out / incognito <main> rich response block heuristic
+    const mainEl = document.querySelector('main, [role="main"]');
+    if (mainEl) {
+        const richBlocks = [...mainEl.querySelectorAll("div, section, article")].filter(el => {
+            if (isInsideChromeOrUser(el)) return false;
+            if (el.closest("form, nav, header, footer, [contenteditable='true']")) return false;
+            if (el.querySelector("form, textarea, [contenteditable='true']")) return false;
+            if (!hasMeaningfulContent(el)) return false;
+            const cls = typeof el.className === "string" ? el.className : "";
+            if (/\b(justify-end|items-end|self-end|ml-auto)\b/.test(cls)) return false;
+            const hasRichChild = Boolean(
+                el.querySelector("p, ul, ol, table, pre, math, canvas, img, h1, h2, h3, h4")
+            );
+            const textLen = (el.textContent || "").trim().length;
+            return hasRichChild && textLen >= 20;
+        });
+
+        // Prefer the deepest/most specific last block rather than an outer page wrapper.
+        const leafish = richBlocks.filter(
+            el => !richBlocks.some(other => other !== el && el.contains(other))
+        );
+        if (leafish.length > 0) {
+            return leafish[leafish.length - 1];
+        }
+        if (richBlocks.length > 0) {
+            return richBlocks[richBlocks.length - 1];
+        }
+    }
+
     return null;
 }
 
@@ -966,8 +1000,10 @@ async function captureAnswer() {
             '[data-testid^="conversation-turn-"]'
         ).length;
         const articles = querySelectorAllDeep("article").length;
+        const mainEl = document.querySelector('main, [role="main"]');
+        const mainLen = mainEl ? (mainEl.textContent || "").trim().length : 0;
         throw new Error(
-            `No assistant answer found on ${location.hostname || "this page"} (roles=[${roles || "none"}], turns=${turns}, articles=${articles}). Wait for ChatGPT to finish replying or highlight the answer and try again.`
+            `No assistant answer found on ${location.hostname || "this page"} (roles=[${roles || "none"}], turns=${turns}, articles=${articles}, mainLen=${mainLen}). Wait for ChatGPT to finish replying or highlight the answer and try again.`
         );
     }
 
