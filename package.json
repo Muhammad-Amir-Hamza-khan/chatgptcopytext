@@ -1,0 +1,14 @@
+{
+  "name": "responsecloner",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "server"
+  ],
+  "scripts": {
+    "dev": "node server/server.js",
+    "start": "node server/server.js",
+    "build": "node --check server/server.js && node --check popup.js && node --check content.js && node --check background.js && node --check viewer.js",
+    "lint": "node --check server/server.js && node --check popup.js && node --check content.js && node --check background.js && node --check viewer.js"
+  }
+}
