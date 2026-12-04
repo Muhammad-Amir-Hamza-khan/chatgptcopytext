@@ -1,0 +1,36 @@
+{
+    "manifest_version": 3,
+    "name": "ResponseCloner",
+    "version": "1.0.0",
+    "description": "Capture, preserve, download and share complete ChatGPT answers.",
+    "permissions": [
+        "activeTab",
+        "downloads",
+        "storage"
+    ],
+    "host_permissions": [
+        "https://chatgpt.com/*",
+        "https://chat.openai.com/*",
+        "https://oqlxjypmflilkfkxgrmn.supabase.co/*",
+        "http://localhost:3000/*"
+    ],
+    "action": {
+        "default_popup": "popup.html",
+        "default_title": "ResponseCloner"
+    },
+    "background": {
+        "service_worker": "background.js"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "https://chatgpt.com/*",
+                "https://chat.openai.com/*"
+            ],
+            "js": [
+                "content.js"
+            ],
+            "run_at": "document_idle"
+        }
+    ]
+}

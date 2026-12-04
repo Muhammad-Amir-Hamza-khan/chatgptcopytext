@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html>
+
+<head>
+    <meta charset="UTF-8">
+    <style>
+        body {
+            width: 310px;
+            padding: 18px;
+            font-family: Arial, sans-serif;
+            background: #f8fafc;
+            color: #172033;
+        }
+
+        h2 {
+            margin: 0 0 5px;
+        }
+
+        p {
+            color: #64748b;
+            font-size: 12px;
+        }
+
+        button {
+            width: 100%;
+            padding: 12px;
+            margin-top: 9px;
+            border: 0;
+            border-radius: 8px;
+            cursor: pointer;
+            background: #166534;
+            color: white;
+            font-weight: bold;
+        }
+
+        button.secondary {
+            background: #334155;
+        }
+
+        button:disabled {
+            opacity: .5;
+            cursor: wait;
+        }
+
+        #status {
+            margin-top: 12px;
+            font-size: 12px;
+            overflow-wrap: anywhere;
+        }
+    </style>
+</head>
+
+<body>
+    <h2>ResponseCloner</h2>
+    <p>Preserve your complete ChatGPT answers.</p>
+
+    <button id="capture">Capture latest answer</button>
+    <button id="download" class="secondary" disabled>
+        Download HTML
+    </button>
+    <button id="print" class="secondary" disabled>
+        Print / Save as PDF
+    </button>
+    <button id="share" class="secondary" disabled>
+        Share for 1 hour
+    </button>
+
+    <div id="status">Ready to capture.</div>
+
+    <script src="popup.js"></script>
+</body>
+
+</html>
