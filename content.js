@@ -465,7 +465,9 @@ async function extractAndInlineKatexCss() {
     );
 
     const hasFonts =
-        inlinedCount > 0 || (finalCss.includes("KaTeX_") && finalCss.includes("data:"));
+        inlinedCount >= Math.min(2, Math.max(1, allFontUrls.size)) &&
+        inlinedCount > 0 &&
+        /\.katex\b/.test(finalCss);
 
     return { css: finalCss, hasFonts };
 }
@@ -546,6 +548,17 @@ function copyComputedStyles(source, target, parentBgIsDark = false, insideCode =
     const isCodeBlock = insideCode || tag === "PRE" || tag === "CODE";
     const styles = getComputedStyle(source);
 
+    // Skip decorative non-content overlays that would overlap prose when flattened.
+    if (
+        source.getAttribute("aria-hidden") === "true" &&
+        !source.classList.contains("katex-html") &&
+        !source.closest(".katex") &&
+        !isCodeBlock
+    ) {
+        target.setAttribute("data-rc-remove", "1");
+        return;
+    }
+
     // Determine effective background (preserving dark code blocks/headers/cards while keeping transparent prose on white paper).
     let currentBgIsDark = parentBgIsDark;
     const bgStr = styles.getPropertyValue("background-color");
@@ -572,7 +585,9 @@ function copyComputedStyles(source, target, parentBgIsDark = false, insideCode =
         target.style.setProperty("background-image", bgImage);
     }
 
-    // Copy layout, spacing, borders, and typography faithfully.
+    const fontSizePx = parseFloat(styles.getPropertyValue("font-size")) || 15;
+
+    // Copy layout, spacing, borders, and typography faithfully without overlap-causing values.
     for (const prop of KEEP_LAYOUT_AND_TEXT_PROPS) {
         const val = styles.getPropertyValue(prop);
         if (!val) continue;
@@ -580,8 +595,25 @@ function copyComputedStyles(source, target, parentBgIsDark = false, insideCode =
         if (prop === "font-size" && val === "0px") {
             continue;
         }
-        if (prop === "white-space" && tag === "PRE") {
-            target.style.setProperty("white-space", "pre-wrap");
+        if (prop === "line-height") {
+            const lhPx = parseFloat(val);
+            if (!Number.isNaN(lhPx) && lhPx < fontSizePx * 1.18) {
+                target.style.setProperty("line-height", "1.45");
+                continue;
+            }
+        }
+        if (prop.startsWith("margin-") && parseFloat(val) < 0) {
+            target.style.setProperty(prop, "0px");
+            continue;
+        }
+        if (prop === "white-space") {
+            if (tag === "PRE") {
+                target.style.setProperty("white-space", "pre-wrap");
+            } else if (val === "nowrap" || val === "pre") {
+                target.style.setProperty("white-space", isCodeBlock ? "pre-wrap" : "normal");
+            } else {
+                target.style.setProperty(prop, val);
+            }
             continue;
         }
         if (prop.endsWith("-color") && prop.startsWith("border-")) {
@@ -607,8 +639,7 @@ function copyComputedStyles(source, target, parentBgIsDark = false, insideCode =
         )
     );
 
-    // Handle dimensions carefully: preserve small avatars/badges/hr/tables without clipping wide containers in PDF.
-    const rect = source.getBoundingClientRect();
+    // Handle dimensions safely: never lock text elements to tiny fixed pixel heights/widths.
     if (tag === "HR") {
         target.style.width = "100%";
         target.style.height = "0";
@@ -619,13 +650,18 @@ function copyComputedStyles(source, target, parentBgIsDark = false, insideCode =
         target.style.width = "100%";
         target.style.maxWidth = "100%";
         target.style.overflowX = "visible";
-    } else if (rect.width > 0 && rect.width <= 120 && rect.height > 0 && rect.height <= 120) {
-        target.style.width = `${Math.round(rect.width)}px`;
-        target.style.height = `${Math.round(rect.height)}px`;
     } else {
         target.style.removeProperty("width");
         target.style.removeProperty("height");
         target.style.maxWidth = "100%";
+        target.style.minWidth = "0";
+    }
+
+    const displayVal = styles.getPropertyValue("display");
+    if (displayVal === "flex" || displayVal === "inline-flex") {
+        if (styles.getPropertyValue("flex-direction").startsWith("row")) {
+            target.style.flexWrap = "wrap";
+        }
     }
 
     // Ensure overflow never clips wide tables or code in PDF print.
@@ -645,7 +681,7 @@ function copyComputedStyles(source, target, parentBgIsDark = false, insideCode =
     }
 
     const original = source.childNodes;
-    const copied = target.childNodes;
+    const copied = [...target.childNodes];
 
     for (let i = 0; i < original.length; i++) {
         if (copied[i]) {
@@ -742,7 +778,7 @@ async function embedImages(sourceRoot, cloneRoot) {
 
 function removeUnwantedControls(root) {
     root.querySelectorAll(
-        'script, noscript, [data-testid*="copy"], ' +
+        '[data-rc-remove="1"], script, noscript, [data-testid*="copy"], ' +
             '[data-testid*="vote"], [aria-label="Copy"], ' +
             '[aria-label="Copy code"], [aria-label*="Read aloud"], ' +
             '[aria-label*="Good response"], [aria-label*="Bad response"]'
@@ -974,9 +1010,12 @@ async function captureAnswer() {
     color: #1f2937;
     background: #ffffff;
   }
-  img, svg, canvas {
+  img, canvas, svg:not(.katex svg) {
     max-width: 100%;
     height: auto;
+  }
+  .katex, .katex * {
+    box-sizing: content-box;
   }
   img, svg, figure {
     break-inside: avoid;
