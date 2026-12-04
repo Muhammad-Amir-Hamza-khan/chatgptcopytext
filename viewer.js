@@ -1,5 +1,5 @@
 (() => {
-    const preview = document.getElementById("preview");
+    const contentEl = document.getElementById("rc-content");
     const statusEl = document.getElementById("status");
     const printBtn = document.getElementById("printBtn");
     const downloadBtn = document.getElementById("downloadBtn");
@@ -8,24 +8,9 @@
 
     function triggerPrint() {
         if (!capturedHtml) return;
-        try {
-            preview.contentWindow.focus();
-            preview.contentWindow.print();
-            statusEl.textContent = "Print / Save as PDF dialog opened.";
-        } catch {
-            window.print();
-        }
-    }
-
-    function autoSizeFrame() {
-        try {
-            const doc = preview.contentDocument;
-            if (doc && doc.documentElement) {
-                preview.style.height = `${Math.max(doc.documentElement.scrollHeight + 40, 600)}px`;
-            }
-        } catch {
-            // Keep default height if inaccessible.
-        }
+        window.focus();
+        window.print();
+        statusEl.textContent = "Print / Save as PDF dialog opened.";
     }
 
     printBtn.addEventListener("click", triggerPrint);
@@ -51,18 +36,41 @@
 
     function loadHtml(html) {
         if (!html) {
-            statusEl.textContent = "No captured answer found.";
+            contentEl.textContent = "No captured answer found. Go back to ChatGPT and click Capture latest answer.";
+            statusEl.textContent = "Nothing captured yet.";
             return;
         }
         capturedHtml = html;
-        preview.onload = () => {
-            autoSizeFrame();
-            statusEl.textContent = "Ready to Save as PDF.";
-            if (shouldAutoPrint) {
-                setTimeout(triggerPrint, 250);
-            }
-        };
-        preview.srcdoc = html;
+
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(html, "text/html");
+
+        // Strip any scripts defensively.
+        doc.querySelectorAll("script").forEach(s => s.remove());
+
+        // Inject captured <style> rules (excluding body reset overrides that would affect toolbar).
+        document.querySelectorAll("style.rc-captured-style").forEach(s => s.remove());
+        doc.querySelectorAll("style").forEach(styleNode => {
+            const injected = document.createElement("style");
+            injected.className = "rc-captured-style";
+            injected.textContent = (styleNode.textContent || "").replace(
+                /\bbody\s*\{/gi,
+                "#rc-content {"
+            );
+            document.head.appendChild(injected);
+        });
+
+        contentEl.textContent = "";
+        const fragment = document.createDocumentFragment();
+        for (const child of [...doc.body.childNodes]) {
+            fragment.appendChild(document.importNode(child, true));
+        }
+        contentEl.appendChild(fragment);
+
+        statusEl.textContent = "Ready to Save as PDF.";
+        if (shouldAutoPrint) {
+            setTimeout(triggerPrint, 300);
+        }
     }
 
     if (typeof chrome !== "undefined" && chrome.storage && chrome.storage.local) {

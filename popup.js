@@ -558,12 +558,18 @@
             chrome.storage.local.set(
                 { responseClonerLastHtml: capturedHtml },
                 () => {
+                    if (chrome.runtime.lastError) {
+                        setStatusText(
+                            `Could not open PDF preview: ${chrome.runtime.lastError.message}`
+                        );
+                        return;
+                    }
                     chrome.tabs.create({
                         url: chrome.runtime.getURL("viewer.html?autoprint=1")
                     });
+                    setStatusText("Opened PDF Print Preview tab.");
                 }
             );
-            setStatusText("Opened PDF Print Preview tab.");
             return;
         }
 

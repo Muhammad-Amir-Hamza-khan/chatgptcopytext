@@ -75,18 +75,48 @@ const SVG_STYLE_PROPS = [
     "dominant-baseline"
 ];
 
-function parseRgb(colorStr) {
+let _colorCtx = null;
+function colorToRgba(colorStr) {
     if (!colorStr || typeof colorStr !== "string") return null;
-    const match = colorStr.match(
-        /rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)/i
+    const trimmed = colorStr.trim();
+    if (!trimmed || trimmed === "transparent" || trimmed === "none") {
+        return { r: 0, g: 0, b: 0, a: 0 };
+    }
+    const match = trimmed.match(
+        /^rgba?\(\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)(?:\s*,\s*(\d+(?:\.\d+)?))?\s*\)$/i
     );
-    if (!match) return null;
-    return {
-        r: Number(match[1]),
-        g: Number(match[2]),
-        b: Number(match[3]),
-        a: match[4] !== undefined ? Number(match[4]) : 1
-    };
+    if (match) {
+        return {
+            r: Number(match[1]),
+            g: Number(match[2]),
+            b: Number(match[3]),
+            a: match[4] !== undefined ? Number(match[4]) : 1
+        };
+    }
+    try {
+        if (!_colorCtx) {
+            const c = document.createElement("canvas");
+            c.width = 1;
+            c.height = 1;
+            _colorCtx = c.getContext("2d", { willReadFrequently: true });
+        }
+        if (_colorCtx) {
+            _colorCtx.clearRect(0, 0, 1, 1);
+            _colorCtx.fillStyle = "rgba(0,0,0,0)";
+            _colorCtx.fillStyle = trimmed;
+            _colorCtx.fillRect(0, 0, 1, 1);
+            const data = _colorCtx.getImageData(0, 0, 1, 1).data;
+            return {
+                r: data[0],
+                g: data[1],
+                b: data[2],
+                a: data[3] / 255
+            };
+        }
+    } catch {
+        // Ignore unparseable color strings.
+    }
+    return null;
 }
 
 function getLuminance(rgb) {
@@ -99,14 +129,14 @@ function getLuminance(rgb) {
 }
 
 function normalizeColorForLightPrint(colorStr, fallbackHex = "#1f2937") {
-    const rgb = parseRgb(colorStr);
-    if (!rgb) return colorStr;
-    if (rgb.a === 0) return fallbackHex;
-    // If color is very bright (typical dark-mode text), darken it for white paper PDF.
-    if (getLuminance(rgb) > 0.62) {
+    const rgb = colorToRgba(colorStr);
+    if (!rgb) return fallbackHex;
+    if (rgb.a < 0.08) return fallbackHex;
+    // If color is bright/light (typical dark-mode oklch/rgb text), darken it for white paper PDF.
+    if (getLuminance(rgb) > 0.45) {
         return fallbackHex;
     }
-    return colorStr;
+    return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Number(rgb.a.toFixed(3))})`;
 }
 
 function copySvgStyles(source, target) {
@@ -122,12 +152,12 @@ function copySvgStyles(source, target) {
         const val = styles.getPropertyValue(prop);
         if (val) {
             if (prop === "color" || prop === "fill" || prop === "stroke") {
-                const rgb = parseRgb(val);
-                // Keep explicit colored strokes/fills; only darken near-white text/strokes on white background.
+                const rgb = colorToRgba(val);
+                // Keep explicit colored strokes/fills; darken near-white text/strokes on white background.
                 if (
                     rgb &&
                     rgb.a > 0.2 &&
-                    getLuminance(rgb) > 0.85 &&
+                    getLuminance(rgb) > 0.8 &&
                     (source.tagName === "text" || source.tagName === "tspan")
                 ) {
                     target.style.setProperty(prop, "#1f2937");
@@ -295,6 +325,9 @@ function copyComputedStyles(source, target, insideCode = false) {
         const val = styles.getPropertyValue(prop);
         if (!val) continue;
 
+        if (prop === "font-size" && val === "0px") {
+            continue;
+        }
         if (prop === "color") {
             target.style.setProperty(
                 prop,
@@ -309,7 +342,7 @@ function copyComputedStyles(source, target, insideCode = false) {
 
     if (tag === "TABLE" || tag === "TH" || tag === "TD") {
         const bg = styles.getPropertyValue("background-color");
-        const rgb = parseRgb(bg);
+        const rgb = colorToRgba(bg);
         if (tag === "TH" && (!rgb || rgb.a === 0 || getLuminance(rgb) < 0.25)) {
             target.style.setProperty("background-color", "#f1f5f9");
         }
@@ -320,6 +353,13 @@ function copyComputedStyles(source, target, insideCode = false) {
         target.style.setProperty("padding-left", "12px");
         target.style.setProperty("margin-left", "0");
     }
+
+    // Ensure elements aren't hidden by animations, gradient text clips, or dark-mode opacity.
+    target.style.removeProperty("opacity");
+    target.style.removeProperty("visibility");
+    target.style.removeProperty("-webkit-text-fill-color");
+    target.style.removeProperty("background-clip");
+    target.style.removeProperty("-webkit-background-clip");
 
     // Remove residual layout-breaking inline styles copied from source DOM.
     for (const skipProp of SKIP_STYLE_PROPS) {
@@ -370,12 +410,10 @@ function imageToCanvasDataUrl(sourceImg) {
 
 async function embedImages(sourceRoot, cloneRoot) {
     const sourceImages = [...sourceRoot.querySelectorAll("img")];
-    const cloneImages = [...cloneRoot.querySelectorAll("img")];
+    const cloneImages = [...cloneRoot.querySelectorAll("img:not(.rc-captured-chart)")];
 
     await Promise.all(
         cloneImages.map(async (img, index) => {
-            if (img.classList.contains("rc-captured-chart")) return;
-
             const sourceImg = sourceImages[index];
             const src =
                 (sourceImg && sourceImg.currentSrc) ||
@@ -426,15 +464,31 @@ async function embedImages(sourceRoot, cloneRoot) {
 
 function removeUnwantedControls(root) {
     root.querySelectorAll(
-        'button, script, noscript, [data-testid*="copy"], ' +
+        'script, noscript, [data-testid*="copy"], ' +
             '[data-testid*="vote"], [aria-label="Copy"], ' +
             '[aria-label="Copy code"], [aria-label*="Read aloud"], ' +
             '[aria-label*="Good response"], [aria-label*="Bad response"]'
     ).forEach(element => element.remove());
+
+    // Only remove buttons that do not wrap images, charts, tables, code, or math.
+    root.querySelectorAll("button").forEach(btn => {
+        if (btn.querySelector("img, canvas, table, pre, math")) {
+            btn.replaceWith(...btn.childNodes);
+        } else {
+            btn.remove();
+        }
+    });
 }
 
 function hasMeaningfulContent(el) {
     if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if (el.classList && el.classList.contains("sr-only")) return false;
+    try {
+        const cs = getComputedStyle(el);
+        if (cs.display === "none" || cs.visibility === "hidden") return false;
+    } catch {
+        // Ignore if detached
+    }
     if ((el.textContent || "").trim().length > 0) return true;
     return Boolean(el.querySelector("img, canvas, svg, table, pre, math"));
 }
