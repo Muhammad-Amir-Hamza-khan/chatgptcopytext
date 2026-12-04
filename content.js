@@ -433,12 +433,89 @@ function removeUnwantedControls(root) {
     ).forEach(element => element.remove());
 }
 
+function hasMeaningfulContent(el) {
+    if (!el || el.nodeType !== Node.ELEMENT_NODE) return false;
+    if ((el.textContent || "").trim().length > 0) return true;
+    return Boolean(el.querySelector("img, canvas, svg, table, pre, math"));
+}
+
+function isUserTurn(el) {
+    if (!el) return false;
+    if (
+        el.matches(
+            '[data-message-author-role="user"], [data-turn="user"], form, nav, aside, header'
+        )
+    ) {
+        return true;
+    }
+    if (
+        el.closest(
+            '[data-message-author-role="user"], [data-turn="user"], form, nav, aside'
+        )
+    ) {
+        return true;
+    }
+    return Boolean(
+        el.querySelector('[data-message-author-role="user"], [data-turn="user"]')
+    );
+}
+
+function findLatestAssistantElement() {
+    const selectorGroups = [
+        RESPONSE_SELECTOR,
+        '[data-turn="assistant"]',
+        '.agent-turn',
+        'article[data-testid^="conversation-turn-"]',
+        '[data-testid^="conversation-turn-"]',
+        '.markdown.prose',
+        '.markdown',
+        'main article',
+        '[role="main"] article'
+    ];
+
+    for (const selector of selectorGroups) {
+        let candidates = [];
+        try {
+            candidates = [...document.querySelectorAll(selector)];
+        } catch {
+            continue;
+        }
+        const valid = candidates.filter(
+            el => !isUserTurn(el) && hasMeaningfulContent(el)
+        );
+        if (valid.length > 0) {
+            return valid[valid.length - 1];
+        }
+    }
+
+    // Fallback: if the user selected part of the answer on the page, capture its container element.
+    const selection = window.getSelection && window.getSelection();
+    if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
+        const range = selection.getRangeAt(0);
+        const node =
+            range.commonAncestorContainer.nodeType === Node.ELEMENT_NODE
+                ? range.commonAncestorContainer
+                : range.commonAncestorContainer.parentElement;
+        if (
+            node &&
+            node !== document.body &&
+            node !== document.documentElement &&
+            hasMeaningfulContent(node)
+        ) {
+            return node;
+        }
+    }
+
+    return null;
+}
+
 async function captureAnswer() {
-    const answers = document.querySelectorAll(RESPONSE_SELECTOR);
-    const original = answers[answers.length - 1];
+    const original = findLatestAssistantElement();
 
     if (!original) {
-        throw new Error("No assistant answer found on this page.");
+        throw new Error(
+            `No assistant answer found on ${location.hostname || "this page"}. Wait for ChatGPT to finish replying (or highlight the answer) and try again.`
+        );
     }
 
     const clone = original.cloneNode(true);

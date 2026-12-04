@@ -437,37 +437,76 @@
                     );
                 }
 
-                let response;
+                let results;
                 try {
-                    response = await chrome.tabs.sendMessage(tab.id, {
-                        action: "CAPTURE"
+                    await chrome.scripting.executeScript({
+                        target: { tabId: tab.id, allFrames: true },
+                        files: ["content.js"]
                     });
-                } catch (err) {
-                    const msg = (err && err.message) || "";
-                    if (
-                        msg.includes("Receiving end does not exist") ||
-                        msg.includes("Could not establish connection")
-                    ) {
-                        await chrome.scripting.executeScript({
-                            target: { tabId: tab.id },
-                            files: ["content.js"]
-                        });
-                        response = await chrome.tabs.sendMessage(tab.id, {
-                            action: "CAPTURE"
-                        });
-                    } else {
-                        throw err;
-                    }
+                    results = await chrome.scripting.executeScript({
+                        target: { tabId: tab.id, allFrames: true },
+                        func: async () => {
+                            if (
+                                typeof window.__ResponseClonerCaptureAnswer !==
+                                "function"
+                            ) {
+                                return null;
+                            }
+                            try {
+                                const html =
+                                    await window.__ResponseClonerCaptureAnswer();
+                                return { success: true, html };
+                            } catch (e) {
+                                return {
+                                    success: false,
+                                    error: e && e.message ? e.message : String(e)
+                                };
+                            }
+                        }
+                    });
+                } catch {
+                    await chrome.scripting.executeScript({
+                        target: { tabId: tab.id },
+                        files: ["content.js"]
+                    });
+                    results = await chrome.scripting.executeScript({
+                        target: { tabId: tab.id },
+                        func: async () => {
+                            if (
+                                typeof window.__ResponseClonerCaptureAnswer !==
+                                "function"
+                            ) {
+                                return null;
+                            }
+                            try {
+                                const html =
+                                    await window.__ResponseClonerCaptureAnswer();
+                                return { success: true, html };
+                            } catch (e) {
+                                return {
+                                    success: false,
+                                    error: e && e.message ? e.message : String(e)
+                                };
+                            }
+                        }
+                    });
                 }
 
-                if (!response || !response.success) {
+                const match = (results || []).find(
+                    r => r && r.result && r.result.success
+                );
+
+                if (!match) {
+                    const errEntry = (results || []).find(
+                        r => r && r.result && r.result.error
+                    );
                     throw new Error(
-                        (response && response.error) ||
-                            "Could not capture answer."
+                        (errEntry && errEntry.result.error) ||
+                            "No assistant answer found on this page."
                     );
                 }
 
-                capturedHtml = response.html;
+                capturedHtml = match.result.html;
             } else {
                 if (
                     typeof window.__ResponseClonerCaptureAnswer !== "function"
