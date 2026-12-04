@@ -1,95 +1,6 @@
 (() => {
 const RESPONSE_SELECTOR = '[data-message-author-role="assistant"]';
 
-const SKIP_STYLE_PROPS = new Set([
-    "position",
-    "inset",
-    "inset-block",
-    "inset-inline",
-    "top",
-    "right",
-    "bottom",
-    "left",
-    "z-index",
-    "transform",
-    "transition",
-    "animation",
-    "cursor",
-    "user-select",
-    "-webkit-user-select",
-    "pointer-events",
-    "contain",
-    "will-change"
-]);
-
-const KEEP_LAYOUT_AND_TEXT_PROPS = [
-    // Display, Flex & Grid layout
-    "display",
-    "box-sizing",
-    "flex-direction",
-    "flex-wrap",
-    "justify-content",
-    "align-items",
-    "align-content",
-    "align-self",
-    "flex-grow",
-    "flex-shrink",
-    "flex-basis",
-    "gap",
-    "row-gap",
-    "column-gap",
-    "grid-template-columns",
-    "grid-template-rows",
-    "grid-column",
-    "grid-row",
-    "vertical-align",
-    // Spacing
-    "margin-top",
-    "margin-right",
-    "margin-bottom",
-    "margin-left",
-    "padding-top",
-    "padding-right",
-    "padding-bottom",
-    "padding-left",
-    // Borders & Radii
-    "border-top-width",
-    "border-top-style",
-    "border-top-color",
-    "border-right-width",
-    "border-right-style",
-    "border-right-color",
-    "border-bottom-width",
-    "border-bottom-style",
-    "border-bottom-color",
-    "border-left-width",
-    "border-left-style",
-    "border-left-color",
-    "border-top-left-radius",
-    "border-top-right-radius",
-    "border-bottom-right-radius",
-    "border-bottom-left-radius",
-    "border-collapse",
-    "border-spacing",
-    "box-shadow",
-    // Typography
-    "font-family",
-    "font-size",
-    "font-weight",
-    "font-style",
-    "line-height",
-    "letter-spacing",
-    "text-align",
-    "text-decoration-line",
-    "text-decoration-style",
-    "text-transform",
-    "white-space",
-    "word-break",
-    "overflow-wrap",
-    "list-style-type",
-    "list-style-position"
-];
-
 const SVG_STYLE_PROPS = [
     "fill",
     "fill-opacity",
@@ -169,7 +80,12 @@ function getLuminance(rgb) {
     );
 }
 
-function normalizeColorForBackground(colorStr, bgIsDark, fallbackLightInk = "#1f2937", fallbackDarkInk = "#f1f5f9") {
+function normalizeColorForBackground(
+    colorStr,
+    bgIsDark,
+    fallbackLightInk = "#1f2937",
+    fallbackDarkInk = "#e6edf3"
+) {
     const rgb = colorToRgba(colorStr);
     if (!rgb || rgb.a < 0.08) {
         return bgIsDark ? fallbackDarkInk : fallbackLightInk;
@@ -180,16 +96,6 @@ function normalizeColorForBackground(colorStr, bgIsDark, fallbackLightInk = "#1f
     }
     if (bgIsDark && lum < 0.22) {
         return fallbackDarkInk;
-    }
-    return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Number(rgb.a.toFixed(3))})`;
-}
-
-function normalizeBorderColor(colorStr, bgIsDark) {
-    const rgb = colorToRgba(colorStr);
-    if (!rgb || rgb.a < 0.05) return colorStr;
-    const lum = getLuminance(rgb);
-    if (!bgIsDark && lum > 0.88) {
-        return "rgba(203, 213, 225, 0.9)";
     }
     return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Number(rgb.a.toFixed(3))})`;
 }
@@ -248,6 +154,7 @@ function preserveCanvasAsImage(sourceCanvas, targetCanvas) {
         image.style.maxWidth = "100%";
         image.style.height = "auto";
         image.style.display = "block";
+        image.style.margin = "12px 0";
         targetCanvas.replaceWith(image);
         return true;
     } catch {
@@ -257,6 +164,19 @@ function preserveCanvasAsImage(sourceCanvas, targetCanvas) {
 
 function preserveSvgChart(sourceSvg, targetSvg, bgIsDark) {
     const rect = sourceSvg.getBoundingClientRect();
+
+    // Remove tiny ChatGPT UI icons (avatars, copy icons, badges) unless inside a chart/math.
+    if (
+        rect.width > 0 &&
+        rect.width <= 26 &&
+        rect.height > 0 &&
+        rect.height <= 26 &&
+        !sourceSvg.closest(".katex")
+    ) {
+        targetSvg.setAttribute("data-rc-remove", "1");
+        return;
+    }
+
     if (!targetSvg.getAttribute("xmlns")) {
         targetSvg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
     }
@@ -264,18 +184,14 @@ function preserveSvgChart(sourceSvg, targetSvg, bgIsDark) {
         targetSvg.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
     }
     if (rect.width > 0 && rect.height > 0) {
-        if (!targetSvg.getAttribute("width")) {
-            targetSvg.setAttribute("width", String(Math.round(rect.width)));
-        }
-        if (!targetSvg.getAttribute("height")) {
-            targetSvg.setAttribute("height", String(Math.round(rect.height)));
-        }
+        targetSvg.setAttribute("width", String(Math.round(rect.width)));
+        targetSvg.setAttribute("height", String(Math.round(rect.height)));
         targetSvg.style.width = `${Math.round(rect.width)}px`;
     }
     targetSvg.style.maxWidth = "100%";
     targetSvg.style.height = "auto";
-    targetSvg.style.display =
-        getComputedStyle(sourceSvg).display === "inline" ? "inline-block" : "block";
+    targetSvg.style.display = "block";
+    targetSvg.style.margin = "12px 0";
 
     copySvgStyles(sourceSvg, targetSvg, bgIsDark);
 }
@@ -373,10 +289,7 @@ function extractKatexBlocksFromCssText(cssText, baseUrl) {
         }
 
         const block = cssText.slice(i, j).trim();
-        if (
-            /^@font-face\b/i.test(prelude) &&
-            /KaTeX_/i.test(block)
-        ) {
+        if (/^@font-face\b/i.test(prelude) && /KaTeX_/i.test(block)) {
             chunks.push(block);
         } else if (
             /^@(media|layer|supports)\b/i.test(prelude) &&
@@ -452,10 +365,11 @@ async function extractAndInlineKatexCss() {
     let finalCss = collectedCss.join("\n");
     if (!finalCss) return { css: "", hasFonts: false };
 
+    const woff2Urls = [...allFontUrls].filter(u => /\.woff2(\?|$)/i.test(u));
     let inlinedCount = 0;
+
     await Promise.all(
-        [...allFontUrls].map(async url => {
-            if (!/\.woff2?(\?|$)/i.test(url)) return;
+        woff2Urls.map(async url => {
             const dataUrl = await fetchExternalDataUrl(url);
             if (dataUrl) {
                 finalCss = finalCss.split(url).join(dataUrl);
@@ -465,8 +379,8 @@ async function extractAndInlineKatexCss() {
     );
 
     const hasFonts =
-        inlinedCount >= Math.min(2, Math.max(1, allFontUrls.size)) &&
-        inlinedCount > 0 &&
+        woff2Urls.length > 0 &&
+        inlinedCount === woff2Urls.length &&
         /\.katex\b/.test(finalCss);
 
     return { css: finalCss, hasFonts };
@@ -482,7 +396,6 @@ async function normalizeMathElements(root) {
     const { css: katexCss, hasFonts } = await extractAndInlineKatexCss();
 
     if (hasFonts && katexCss) {
-        // KaTeX fonts & CSS are embedded: keep exact ChatGPT KaTeX visual rendering and ensure .katex-mathml stays hidden.
         root.querySelectorAll(".katex .katex-mathml").forEach(el => {
             el.style.cssText =
                 "position:absolute;clip:rect(1px,1px,1px,1px);padding:0;border:0;height:1px;width:1px;overflow:hidden;";
@@ -490,7 +403,7 @@ async function normalizeMathElements(root) {
         return katexCss;
     }
 
-    // Fallback when KaTeX webfonts cannot be fetched: promote clean semantic MathML so equations never scramble or double up.
+    // Fallback: promote semantic MathML (<math>) so equations render cleanly without overlapping glyphs.
     for (const node of katexContainers) {
         if (!node.isConnected) continue;
         const isDisplay =
@@ -511,7 +424,7 @@ async function normalizeMathElements(root) {
     return "";
 }
 
-function copyComputedStyles(source, target, parentBgIsDark = false, insideCode = false) {
+function processVisualAndSemanticNodes(source, target, parentBgIsDark = false, insideCode = false) {
     if (
         source.nodeType !== Node.ELEMENT_NODE ||
         target.nodeType !== Node.ELEMENT_NODE
@@ -521,15 +434,14 @@ function copyComputedStyles(source, target, parentBgIsDark = false, insideCode =
 
     const tag = source.tagName;
 
-    // Never overwrite internal MathML or KaTeX tree layout with pixel styles; only normalize base ink color.
+    // Preserve MathML and KaTeX untouched internally; only set clean ink color on container.
     if (
         tag === "MATH" ||
         source.classList.contains("katex") ||
         source.classList.contains("katex-display") ||
         source.classList.contains("katex-mathml")
     ) {
-        const mathColor = getComputedStyle(source).getPropertyValue("color");
-        target.style.color = normalizeColorForBackground(mathColor, parentBgIsDark);
+        target.style.color = "#1f2937";
         return;
     }
 
@@ -539,153 +451,152 @@ function copyComputedStyles(source, target, parentBgIsDark = false, insideCode =
         return;
     }
 
-    // Preserve SVG charts & diagrams with vector styling.
+    // Preserve SVG charts & diagrams (and drop tiny decorative UI icons).
     if (tag === "svg" || tag === "SVG") {
         preserveSvgChart(source, target, parentBgIsDark);
         return;
     }
 
-    const isCodeBlock = insideCode || tag === "PRE" || tag === "CODE";
+    // Strip all original Tailwind layout classes & inline style clutter on normal elements
+    // so ChatGPT's external layout wrappers never collide or overlap in standalone/PDF view.
+    target.removeAttribute("style");
+
     const styles = getComputedStyle(source);
 
-    // Skip decorative non-content overlays that would overlap prose when flattened.
+    // Hide invisible or decorative aria-hidden overlays.
     if (
-        source.getAttribute("aria-hidden") === "true" &&
-        !source.classList.contains("katex-html") &&
-        !source.closest(".katex") &&
-        !isCodeBlock
+        styles.display === "none" ||
+        styles.visibility === "hidden" ||
+        (source.getAttribute("aria-hidden") === "true" &&
+            !source.classList.contains("katex-html") &&
+            !source.closest(".katex") &&
+            !insideCode)
     ) {
         target.setAttribute("data-rc-remove", "1");
         return;
     }
 
-    // Determine effective background (preserving dark code blocks/headers/cards while keeping transparent prose on white paper).
-    let currentBgIsDark = parentBgIsDark;
-    const bgStr = styles.getPropertyValue("background-color");
-    const bgRgba = colorToRgba(bgStr);
-    const isOuterRoot =
-        source.matches &&
-        (source.matches(RESPONSE_SELECTOR) ||
-            source.matches('[data-turn="assistant"]') ||
-            source.matches(".agent-turn"));
+    const isCodeBlock = insideCode || tag === "PRE" || tag === "CODE";
 
-    if (!isOuterRoot && bgRgba && bgRgba.a > 0.25) {
-        const bgLum = getLuminance(bgRgba);
-        target.style.setProperty(
-            "background-color",
-            `rgba(${bgRgba.r}, ${bgRgba.g}, ${bgRgba.b}, ${Number(bgRgba.a.toFixed(3))})`
-        );
-        currentBgIsDark = bgLum < 0.35;
-    } else {
-        target.style.removeProperty("background-color");
-    }
+    // Style <pre> code cards faithfully (preserving light or dark theme from source ChatGPT).
+    if (tag === "PRE") {
+        const bgRgba = colorToRgba(styles.getPropertyValue("background-color"));
+        const innerCode = source.querySelector("code");
+        const codeBgRgba = innerCode
+            ? colorToRgba(getComputedStyle(innerCode).getPropertyValue("background-color"))
+            : null;
+        const effectiveBg =
+            bgRgba && bgRgba.a > 0.2 ? bgRgba : codeBgRgba && codeBgRgba.a > 0.2 ? codeBgRgba : null;
+        const preIsDark = Boolean(effectiveBg && getLuminance(effectiveBg) < 0.35);
 
-    const bgImage = styles.getPropertyValue("background-image");
-    if (bgImage && bgImage !== "none") {
-        target.style.setProperty("background-image", bgImage);
-    }
+        target.className = preIsDark ? "rc-pre rc-pre-dark" : "rc-pre rc-pre-light";
 
-    const fontSizePx = parseFloat(styles.getPropertyValue("font-size")) || 15;
-
-    // Copy layout, spacing, borders, and typography faithfully without overlap-causing values.
-    for (const prop of KEEP_LAYOUT_AND_TEXT_PROPS) {
-        const val = styles.getPropertyValue(prop);
-        if (!val) continue;
-
-        if (prop === "font-size" && val === "0px") {
-            continue;
-        }
-        if (prop === "line-height") {
-            const lhPx = parseFloat(val);
-            if (!Number.isNaN(lhPx) && lhPx < fontSizePx * 1.18) {
-                target.style.setProperty("line-height", "1.45");
-                continue;
+        const originalChildren = source.childNodes;
+        const copiedChildren = [...target.childNodes];
+        for (let i = 0; i < originalChildren.length; i++) {
+            if (copiedChildren[i]) {
+                processVisualAndSemanticNodes(
+                    originalChildren[i],
+                    copiedChildren[i],
+                    preIsDark,
+                    true
+                );
             }
         }
-        if (prop.startsWith("margin-") && parseFloat(val) < 0) {
-            target.style.setProperty(prop, "0px");
-            continue;
-        }
-        if (prop === "white-space") {
-            if (tag === "PRE") {
-                target.style.setProperty("white-space", "pre-wrap");
-            } else if (val === "nowrap" || val === "pre") {
-                target.style.setProperty("white-space", isCodeBlock ? "pre-wrap" : "normal");
-            } else {
-                target.style.setProperty(prop, val);
+        return;
+    }
+
+    // Preserve syntax-highlighting colors, bold, italic inside code blocks.
+    if (insideCode) {
+        const colorVal = styles.getPropertyValue("color");
+        const fw = styles.getPropertyValue("font-weight");
+        const fs = styles.getPropertyValue("font-style");
+
+        if (tag === "SPAN") {
+            target.style.color = normalizeColorForBackground(
+                colorVal,
+                parentBgIsDark,
+                "#1f2328",
+                "#e6edf3"
+            );
+            if (fw && fw !== "400" && fw !== "normal") {
+                target.style.fontWeight = fw;
             }
-            continue;
+            if (fs && fs !== "normal") {
+                target.style.fontStyle = fs;
+            }
+        } else if (tag === "DIV" && !source.querySelector("code")) {
+            // Code block language label header (e.g. "python", "javascript")
+            const txt = (source.textContent || "").trim();
+            if (txt && txt.length <= 40) {
+                target.className = "rc-code-header";
+            } else if (!txt && !source.querySelector("img, svg, canvas")) {
+                target.setAttribute("data-rc-remove", "1");
+            }
         }
-        if (prop.endsWith("-color") && prop.startsWith("border-")) {
-            target.style.setProperty(prop, normalizeBorderColor(val, currentBgIsDark));
-            continue;
+
+        const originalChildren = source.childNodes;
+        const copiedChildren = [...target.childNodes];
+        for (let i = 0; i < originalChildren.length; i++) {
+            if (copiedChildren[i]) {
+                processVisualAndSemanticNodes(
+                    originalChildren[i],
+                    copiedChildren[i],
+                    parentBgIsDark,
+                    true
+                );
+            }
         }
-        if (prop === "display" && val === "none") {
-            target.style.setProperty(prop, val);
-            continue;
-        }
-        target.style.setProperty(prop, val);
+        return;
     }
 
-    // Normalize text color against current container background (keeps dark code block syntax colors!).
-    const textColor = styles.getPropertyValue("color");
-    target.style.setProperty(
-        "color",
-        normalizeColorForBackground(
-            textColor,
-            currentBgIsDark,
-            isCodeBlock ? "#1f2328" : "#1f2937",
-            "#ececec"
-        )
-    );
-
-    // Handle dimensions safely: never lock text elements to tiny fixed pixel heights/widths.
-    if (tag === "HR") {
-        target.style.width = "100%";
-        target.style.height = "0";
-    } else if (tag === "TABLE") {
-        target.style.width = "100%";
-        target.style.maxWidth = "100%";
-    } else if (tag === "PRE") {
-        target.style.width = "100%";
-        target.style.maxWidth = "100%";
-        target.style.overflowX = "visible";
-    } else {
-        target.style.removeProperty("width");
-        target.style.removeProperty("height");
-        target.style.maxWidth = "100%";
-        target.style.minWidth = "0";
-    }
-
-    const displayVal = styles.getPropertyValue("display");
-    if (displayVal === "flex" || displayVal === "inline-flex") {
-        if (styles.getPropertyValue("flex-direction").startsWith("row")) {
-            target.style.flexWrap = "wrap";
+    // Preserve table cell text alignment (left/center/right).
+    if (tag === "TH" || tag === "TD") {
+        const ta = styles.getPropertyValue("text-align");
+        if (ta && ta !== "start") {
+            target.style.textAlign = ta;
         }
     }
 
-    // Ensure overflow never clips wide tables or code in PDF print.
-    target.style.overflow = "visible";
-    target.style.overflowX = "visible";
-    target.style.overflowY = "visible";
-
-    // Ensure elements aren't hidden by animations or gradient text clips.
-    target.style.removeProperty("opacity");
-    target.style.removeProperty("visibility");
-    target.style.removeProperty("-webkit-text-fill-color");
-    target.style.removeProperty("background-clip");
-    target.style.removeProperty("-webkit-background-clip");
-
-    for (const skipProp of SKIP_STYLE_PROPS) {
-        target.style.removeProperty(skipProp);
+    // Preserve explicit inline emphasis & custom accent colors on spans/marks.
+    if (tag === "SPAN" || tag === "MARK") {
+        const fw = styles.getPropertyValue("font-weight");
+        const fs = styles.getPropertyValue("font-style");
+        const td = styles.getPropertyValue("text-decoration-line");
+        if (fw && Number(fw) >= 600) target.style.fontWeight = fw;
+        if (fs && fs !== "normal") target.style.fontStyle = fs;
+        if (td && td !== "none") target.style.textDecoration = td;
     }
 
-    const original = source.childNodes;
-    const copied = [...target.childNodes];
+    if (tag === "MARK") {
+        const bg = styles.getPropertyValue("background-color");
+        const bgRgba = colorToRgba(bg);
+        if (bgRgba && bgRgba.a > 0.2) {
+            target.style.backgroundColor = `rgba(${bgRgba.r}, ${bgRgba.g}, ${bgRgba.b}, ${Number(bgRgba.a.toFixed(3))})`;
+        }
+    }
 
-    for (let i = 0; i < original.length; i++) {
-        if (copied[i]) {
-            copyComputedStyles(original[i], copied[i], currentBgIsDark, isCodeBlock);
+    // Keep clean class hooks for .katex / .katex-display / .katex-html, strip ChatGPT Tailwind classes elsewhere.
+    if (
+        !target.classList.contains("katex") &&
+        !target.classList.contains("katex-display") &&
+        !target.classList.contains("katex-html") &&
+        !target.classList.contains("katex-mathml")
+    ) {
+        target.removeAttribute("class");
+    }
+
+    const originalChildren = source.childNodes;
+    const copiedChildren = [...target.childNodes];
+
+    for (let i = 0; i < originalChildren.length; i++) {
+        if (copiedChildren[i]) {
+            processVisualAndSemanticNodes(
+                originalChildren[i],
+                copiedChildren[i],
+                parentBgIsDark,
+                isCodeBlock
+            );
         }
     }
 }
@@ -738,6 +649,8 @@ async function embedImages(sourceRoot, cloneRoot) {
             img.removeAttribute("loading");
             img.style.maxWidth = "100%";
             img.style.height = "auto";
+            img.style.display = "block";
+            img.style.margin = "12px 0";
 
             if (!src || src.startsWith("data:")) return;
 
@@ -784,7 +697,6 @@ function removeUnwantedControls(root) {
             '[aria-label*="Good response"], [aria-label*="Bad response"]'
     ).forEach(element => element.remove());
 
-    // Only remove buttons that do not wrap images, charts, tables, code, or math.
     root.querySelectorAll("button").forEach(btn => {
         if (btn.querySelector("img, canvas, table, pre, math")) {
             btn.replaceWith(...btn.childNodes);
@@ -793,11 +705,18 @@ function removeUnwantedControls(root) {
         }
     });
 
-    // Remove ChatGPT screen-reader-only "ChatGPT said:" label from exported document.
-    root.querySelectorAll(".sr-only").forEach(el => {
-        const t = (el.textContent || "").trim().toLowerCase();
-        if (t.startsWith("chatgpt said")) {
+    root.querySelectorAll("*").forEach(el => {
+        const cls = typeof el.className === "string" ? el.className : "";
+        if (/\bsr-only\b/.test(cls)) {
             el.remove();
+        }
+    });
+
+    // Remove "ChatGPT said:" if it survived without .sr-only class
+    root.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach(h => {
+        const t = (h.textContent || "").trim().toLowerCase();
+        if (t === "chatgpt said:" || t === "chatgpt said") {
+            h.remove();
         }
     });
 }
@@ -939,7 +858,6 @@ function findLatestAssistantElement() {
         }
     }
 
-    // Priority 4: Active text/element selection fallback
     const selection = window.getSelection && window.getSelection();
     if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
         const range = selection.getRangeAt(0);
@@ -987,7 +905,6 @@ function findLatestAssistantElement() {
             return true;
         };
 
-        // Find the last substantial content leaf (paragraph, list, table, code, math, canvas, image, heading)
         const contentLeaves = [
             ...mainEl.querySelectorAll(
                 "p, ul, ol, table, pre, math, canvas, img, h1, h2, h3, h4"
@@ -997,7 +914,6 @@ function findLatestAssistantElement() {
         if (contentLeaves.length > 0) {
             let current = contentLeaves[contentLeaves.length - 1];
 
-            // Walk up to the turn container (stop before wrapping the whole thread or <form>)
             while (
                 current.parentElement &&
                 current.parentElement !== mainEl &&
@@ -1014,7 +930,6 @@ function findLatestAssistantElement() {
                 if (/\b(justify-end|items-end|self-end|ml-auto)\b/.test(cls)) {
                     break;
                 }
-                // Stop if parent is the scrollable conversation thread containing multiple distinct turn blocks
                 const ps = getComputedStyle(parent);
                 if (
                     (ps.overflowY === "auto" || ps.overflowY === "scroll") &&
@@ -1022,7 +937,6 @@ function findLatestAssistantElement() {
                 ) {
                     break;
                 }
-                // Stop if parent has multiple sizable children and current already captures a rich multi-element turn
                 const sizableChildren = [...parent.children].filter(
                     ch =>
                         !ch.matches("form, nav, header, footer") &&
@@ -1034,7 +948,6 @@ function findLatestAssistantElement() {
                     (current.textContent || "").trim().length >= 30 &&
                     current.querySelector("p, ul, ol, table, pre, math, canvas, img")
                 ) {
-                    // Check if a sibling looks like a separate prompt/turn (e.g. user bubble or earlier turn)
                     const hasSeparateTurnSibling = sizableChildren.some(ch => {
                         if (ch === current) return false;
                         const cCls = typeof ch.className === "string" ? ch.className : "";
@@ -1060,7 +973,7 @@ function findLatestAssistantElement() {
 }
 
 async function captureAnswer() {
-    const original = findLatestAssistantElement();
+    let original = findLatestAssistantElement();
 
     if (!original) {
         const roles = querySelectorAllDeep("[data-message-author-role]")
@@ -1077,18 +990,38 @@ async function captureAnswer() {
         );
     }
 
+    // Prefer the clean prose/markdown block inside the turn if it holds all main content,
+    // avoiding ChatGPT's outer avatar/action-row grid/flex wrappers.
+    const innerMarkdown = original.querySelector(".markdown.prose, .markdown");
+    if (
+        innerMarkdown &&
+        innerMarkdown !== original &&
+        hasMeaningfulContent(innerMarkdown)
+    ) {
+        const extraMediaOutside = [...original.querySelectorAll("img, canvas, svg")].some(
+            m => {
+                if (innerMarkdown.contains(m)) return false;
+                const r = m.getBoundingClientRect();
+                return r.width > 36 && r.height > 36;
+            }
+        );
+        if (!extraMediaOutside) {
+            original = innerMarkdown;
+        }
+    }
+
     const clone = original.cloneNode(true);
 
-    // Copy layout, spacing, flex/grid, borders, dark-code surfaces, canvas charts, and SVG diagrams.
-    copyComputedStyles(original, clone, false, false);
+    // Strip ChatGPT UI layout wrappers & preserve semantic structure, syntax colors, canvas & SVG charts.
+    processVisualAndSemanticNodes(original, clone, false, false);
 
-    // Embed accessible & authenticated images before stripping controls.
+    // Embed accessible & authenticated images.
     await embedImages(original, clone);
 
-    // Strip ChatGPT action buttons & scripts.
+    // Remove buttons, hidden flags, and "ChatGPT said:" headings.
     removeUnwantedControls(clone);
 
-    // Inline KaTeX CSS & woff2 fonts when accessible, or promote clean MathML fallback.
+    // Inline KaTeX CSS & woff2 fonts if 100% available, otherwise promote clean native MathML.
     const extraKatexCss = await normalizeMathElements(clone);
 
     const html = `<!DOCTYPE html>
@@ -1109,38 +1042,95 @@ async function captureAnswer() {
   }
   body {
     font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    max-width: 820px;
-    margin: 28px auto;
-    padding: 20px;
+    font-size: 15px;
     line-height: 1.65;
     color: #1f2937;
     background: #ffffff;
+    max-width: 820px;
+    margin: 28px auto;
+    padding: 20px;
+    overflow-wrap: break-word;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    color: #111827;
+    font-weight: 600;
+    line-height: 1.3;
+    margin: 1.25em 0 0.5em;
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+  h1 { font-size: 1.65em; }
+  h2 { font-size: 1.35em; }
+  h3 { font-size: 1.15em; }
+  h4 { font-size: 1.05em; }
+  p {
+    margin: 0.7em 0;
+  }
+  ul, ol {
+    margin: 0.7em 0;
+    padding-left: 1.65em;
+  }
+  ul {
+    list-style-type: disc;
+  }
+  ol {
+    list-style-type: decimal;
+  }
+  li {
+    margin: 0.35em 0;
+  }
+  li > p {
+    margin: 0.25em 0;
+  }
+  a {
+    color: #1d4ed8;
+    text-decoration: underline;
+  }
+  strong, b {
+    font-weight: 600;
+    color: #111827;
+  }
+  em, i {
+    font-style: italic;
+  }
+  hr {
+    border: 0;
+    border-top: 1px solid #e2e8f0;
+    margin: 1.4em 0;
+  }
+  blockquote {
+    border-left: 4px solid #cbd5e1;
+    margin: 1em 0;
+    padding: 0.25em 0 0.25em 1em;
+    color: #334155;
   }
   img, canvas, svg:not(.katex svg) {
     max-width: 100%;
     height: auto;
-  }
-  .katex, .katex * {
-    box-sizing: content-box;
+    display: block;
+    margin: 12px 0;
   }
   img, svg, figure {
     break-inside: avoid;
     page-break-inside: avoid;
   }
-  h1, h2, h3, h4 {
-    break-after: avoid;
-    page-break-after: avoid;
-  }
   table {
     border-collapse: collapse;
     width: 100%;
+    margin: 14px 0;
+    font-size: 0.92em;
   }
   th, td {
     border: 1px solid #cbd5e1;
-    padding: 8px 10px;
+    padding: 8px 12px;
     text-align: left;
     vertical-align: top;
     word-break: break-word;
+  }
+  th {
+    background-color: #f1f5f9;
+    font-weight: 600;
+    color: #0f172a;
   }
   thead {
     display: table-header-group;
@@ -1149,17 +1139,62 @@ async function captureAnswer() {
     break-inside: avoid;
     page-break-inside: avoid;
   }
-  pre {
+  pre, pre.rc-pre {
+    border-radius: 8px;
+    margin: 14px 0;
+    padding: 0;
+    overflow-x: visible;
+    white-space: normal;
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  pre.rc-pre-light, pre:not(.rc-pre-dark) {
+    background: #f6f8fa;
+    color: #1f2328;
+    border: 1px solid #d0d7de;
+  }
+  pre.rc-pre-dark {
+    background: #161b22;
+    color: #e6edf3;
+    border: 1px solid #30363d;
+  }
+  pre .rc-code-header {
+    padding: 7px 14px;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: lowercase;
+    border-bottom: 1px solid rgba(148, 163, 184, 0.25);
+  }
+  pre.rc-pre-light .rc-code-header {
+    background: #eaeef2;
+    color: #475569;
+  }
+  pre.rc-pre-dark .rc-code-header {
+    background: #21262d;
+    color: #cbd5e1;
+  }
+  pre code {
+    display: block;
+    padding: 12px 14px;
+    background: transparent;
+    color: inherit;
     white-space: pre-wrap;
     word-break: break-word;
-    overflow-x: visible;
   }
   code {
     font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    font-size: 0.9em;
+  }
+  :not(pre) > code {
+    background: #f1f5f9;
+    color: #0f172a;
+    padding: 2px 5px;
+    border-radius: 4px;
   }
   math {
     font-family: "Cambria Math", "Latin Modern Math", "STIX Two Math", serif;
-    font-size: 1.05em;
+    font-size: 1.06em;
   }
   math[display="block"] {
     display: block;
@@ -1168,6 +1203,13 @@ async function captureAnswer() {
     font-size: 1.15em;
     break-inside: avoid;
     page-break-inside: avoid;
+  }
+  .katex {
+    line-height: 1.2 !important;
+    text-indent: 0;
+  }
+  .katex, .katex * {
+    box-sizing: content-box;
   }
   @media print {
     body {
