@@ -1,3 +1,4 @@
+(() => {
 const RESPONSE_SELECTOR = '[data-message-author-role="assistant"]';
 
 const SKIP_STYLE_PROPS = new Set([
@@ -591,7 +592,13 @@ if (typeof window !== "undefined") {
     window.__ResponseClonerCaptureAnswer = captureAnswer;
 }
 
-if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage) {
+if (
+    typeof chrome !== "undefined" &&
+    chrome.runtime &&
+    chrome.runtime.onMessage &&
+    !window.__ResponseClonerListenerRegistered
+) {
+    window.__ResponseClonerListenerRegistered = true;
     chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (message.action === "CAPTURE") {
             captureAnswer()
@@ -612,3 +619,5 @@ if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.onMessage)
         }
     });
 }
+})();
+

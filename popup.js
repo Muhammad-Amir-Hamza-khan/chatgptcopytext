@@ -428,9 +428,37 @@
                     throw new Error("No active tab found.");
                 }
 
-                const response = await chrome.tabs.sendMessage(tab.id, {
-                    action: "CAPTURE"
-                });
+                if (
+                    tab.url &&
+                    /^(chrome|edge|about|chrome-extension):/i.test(tab.url)
+                ) {
+                    throw new Error(
+                        "Please open a ChatGPT tab (chatgpt.com) before capturing."
+                    );
+                }
+
+                let response;
+                try {
+                    response = await chrome.tabs.sendMessage(tab.id, {
+                        action: "CAPTURE"
+                    });
+                } catch (err) {
+                    const msg = (err && err.message) || "";
+                    if (
+                        msg.includes("Receiving end does not exist") ||
+                        msg.includes("Could not establish connection")
+                    ) {
+                        await chrome.scripting.executeScript({
+                            target: { tabId: tab.id },
+                            files: ["content.js"]
+                        });
+                        response = await chrome.tabs.sendMessage(tab.id, {
+                            action: "CAPTURE"
+                        });
+                    } else {
+                        throw err;
+                    }
+                }
 
                 if (!response || !response.success) {
                     throw new Error(
