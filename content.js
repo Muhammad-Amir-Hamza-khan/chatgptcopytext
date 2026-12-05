@@ -1,26 +1,6 @@
 (() => {
 const RESPONSE_SELECTOR = '[data-message-author-role="assistant"]';
 
-const SVG_STYLE_PROPS = [
-    "fill",
-    "fill-opacity",
-    "fill-rule",
-    "stroke",
-    "stroke-width",
-    "stroke-opacity",
-    "stroke-dasharray",
-    "stroke-linecap",
-    "stroke-linejoin",
-    "opacity",
-    "color",
-    "font-family",
-    "font-size",
-    "font-weight",
-    "font-style",
-    "text-anchor",
-    "dominant-baseline"
-];
-
 const _resourceCache = new Map();
 let _colorCtx = null;
 
@@ -80,120 +60,31 @@ function getLuminance(rgb) {
     );
 }
 
-function normalizeColorForBackground(
-    colorStr,
-    bgIsDark,
-    fallbackLightInk = "#1f2937",
-    fallbackDarkInk = "#e6edf3"
-) {
-    const rgb = colorToRgba(colorStr);
-    if (!rgb || rgb.a < 0.08) {
-        return bgIsDark ? fallbackDarkInk : fallbackLightInk;
-    }
-    const lum = getLuminance(rgb);
-    if (!bgIsDark && lum > 0.48) {
-        return fallbackLightInk;
-    }
-    if (bgIsDark && lum < 0.22) {
-        return fallbackDarkInk;
-    }
-    return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${Number(rgb.a.toFixed(3))})`;
-}
-
-function copySvgStyles(source, target, bgIsDark) {
+function isPageDarkMode() {
+    const html = document.documentElement;
     if (
-        source.nodeType !== Node.ELEMENT_NODE ||
-        target.nodeType !== Node.ELEMENT_NODE
+        html.classList.contains("dark") ||
+        html.getAttribute("data-theme") === "dark" ||
+        document.body.classList.contains("dark")
     ) {
-        return;
-    }
-
-    const styles = getComputedStyle(source);
-    for (const prop of SVG_STYLE_PROPS) {
-        const val = styles.getPropertyValue(prop);
-        if (val) {
-            if (prop === "color" || prop === "fill" || prop === "stroke") {
-                const rgb = colorToRgba(val);
-                if (
-                    !bgIsDark &&
-                    rgb &&
-                    rgb.a > 0.2 &&
-                    getLuminance(rgb) > 0.78 &&
-                    (source.tagName === "text" ||
-                        source.tagName === "tspan" ||
-                        prop === "color")
-                ) {
-                    target.style.setProperty(prop, "#1f2937");
-                    continue;
-                }
-            }
-            target.style.setProperty(prop, val);
-        }
-    }
-
-    const origChildren = source.children;
-    const copyChildren = target.children;
-    for (let i = 0; i < origChildren.length; i++) {
-        if (copyChildren[i]) {
-            copySvgStyles(origChildren[i], copyChildren[i], bgIsDark);
-        }
-    }
-}
-
-function preserveCanvasAsImage(sourceCanvas, targetCanvas) {
-    try {
-        if (sourceCanvas.width === 0 || sourceCanvas.height === 0) return false;
-        const rect = sourceCanvas.getBoundingClientRect();
-        const image = document.createElement("img");
-        image.src = sourceCanvas.toDataURL("image/png");
-        image.alt = sourceCanvas.getAttribute("aria-label") || "Captured chart";
-        image.className = "rc-captured-chart";
-        if (rect.width > 0) {
-            image.style.width = `${Math.round(rect.width)}px`;
-        }
-        image.style.maxWidth = "100%";
-        image.style.height = "auto";
-        image.style.display = "block";
-        image.style.margin = "12px 0";
-        targetCanvas.replaceWith(image);
         return true;
-    } catch {
-        return false;
     }
+    const bg = colorToRgba(getComputedStyle(document.body).backgroundColor);
+    if (bg && bg.a > 0.2 && getLuminance(bg) < 0.35) return true;
+    const htmlBg = colorToRgba(getComputedStyle(html).backgroundColor);
+    return Boolean(htmlBg && htmlBg.a > 0.2 && getLuminance(htmlBg) < 0.35);
 }
 
-function preserveSvgChart(sourceSvg, targetSvg, bgIsDark) {
-    const rect = sourceSvg.getBoundingClientRect();
-
-    // Remove tiny ChatGPT UI icons (avatars, copy icons, badges) unless inside a chart/math.
-    if (
-        rect.width > 0 &&
-        rect.width <= 26 &&
-        rect.height > 0 &&
-        rect.height <= 26 &&
-        !sourceSvg.closest(".katex")
-    ) {
-        targetSvg.setAttribute("data-rc-remove", "1");
-        return;
+function findEffectiveDarkBg(el) {
+    let cur = el;
+    while (cur && cur.nodeType === Node.ELEMENT_NODE) {
+        const bg = colorToRgba(getComputedStyle(cur).backgroundColor);
+        if (bg && bg.a > 0.3 && getLuminance(bg) < 0.35) {
+            return `rgba(${bg.r}, ${bg.g}, ${bg.b}, ${Number(bg.a.toFixed(3))})`;
+        }
+        cur = cur.parentElement;
     }
-
-    if (!targetSvg.getAttribute("xmlns")) {
-        targetSvg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    }
-    if (!targetSvg.getAttribute("viewBox") && rect.width > 0 && rect.height > 0) {
-        targetSvg.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
-    }
-    if (rect.width > 0 && rect.height > 0) {
-        targetSvg.setAttribute("width", String(Math.round(rect.width)));
-        targetSvg.setAttribute("height", String(Math.round(rect.height)));
-        targetSvg.style.width = `${Math.round(rect.width)}px`;
-    }
-    targetSvg.style.maxWidth = "100%";
-    targetSvg.style.height = "auto";
-    targetSvg.style.display = "block";
-    targetSvg.style.margin = "12px 0";
-
-    copySvgStyles(sourceSvg, targetSvg, bgIsDark);
+    return null;
 }
 
 async function fetchExternalText(url) {
@@ -270,333 +161,332 @@ async function fetchExternalDataUrl(url) {
     return result;
 }
 
-function extractKatexBlocksFromCssText(cssText, baseUrl) {
-    const chunks = [];
-    let i = 0;
-    const len = cssText.length;
-
-    while (i < len) {
-        const braceOpen = cssText.indexOf("{", i);
-        if (braceOpen === -1) break;
-
-        const prelude = cssText.slice(i, braceOpen).trim();
-        let depth = 1;
-        let j = braceOpen + 1;
-        while (j < len && depth > 0) {
-            if (cssText[j] === "{") depth++;
-            else if (cssText[j] === "}") depth--;
-            j++;
+function resolveCssUrls(cssText, baseUrl) {
+    const katexFontUrls = new Set();
+    const resolved = cssText.replace(
+        /url\((['"]?)([^'")]+)\1\)/gi,
+        (full, q, rawUrl) => {
+            if (!rawUrl || rawUrl.startsWith("data:") || rawUrl.startsWith("#")) {
+                return full;
+            }
+            try {
+                const abs = new URL(rawUrl, baseUrl || location.href).href;
+                if (/KaTeX_.*\.woff2(\?|$)/i.test(abs)) {
+                    katexFontUrls.add(abs);
+                }
+                return `url("${abs}")`;
+            } catch {
+                return full;
+            }
         }
-
-        const block = cssText.slice(i, j).trim();
-        if (/^@font-face\b/i.test(prelude) && /KaTeX_/i.test(block)) {
-            chunks.push(block);
-        } else if (
-            /^@(media|layer|supports)\b/i.test(prelude) &&
-            /\.katex|KaTeX_/i.test(block)
-        ) {
-            const inner = cssText.slice(braceOpen + 1, j - 1);
-            const nested = extractKatexBlocksFromCssText(inner, baseUrl);
-            if (nested.css) chunks.push(nested.css);
-        } else if (/\.katex/i.test(prelude)) {
-            chunks.push(block);
-        }
-
-        i = j;
-    }
-
-    if (chunks.length === 0) return { css: "", fontUrls: [] };
-
-    let combined = chunks.join("\n");
-    const fontUrls = new Set();
-
-    combined = combined.replace(/url\((['"]?)([^'")]+)\1\)/gi, (full, q, rawUrl) => {
-        if (rawUrl.startsWith("data:")) return full;
-        try {
-            const abs = new URL(rawUrl, baseUrl || location.href).href;
-            fontUrls.add(abs);
-            return `url("${abs}")`;
-        } catch {
-            return full;
-        }
-    });
-
-    return { css: combined, fontUrls: [...fontUrls] };
+    );
+    return { css: resolved, katexFontUrls: [...katexFontUrls] };
 }
 
-async function extractAndInlineKatexCss() {
-    const collectedCss = [];
-    const allFontUrls = new Set();
+async function extractPageStylesheets() {
+    const cssParts = [];
+    const allKatexFonts = new Set();
 
     for (const sheet of document.styleSheets) {
-        let rulesText = "";
         const baseHref = sheet.href || location.href;
+        let rawCss = "";
 
         try {
-            const cssRules = sheet.cssRules;
-            if (cssRules) {
-                const matched = [];
-                for (const rule of cssRules) {
-                    const t = rule.cssText || "";
-                    if (t.includes(".katex") || t.includes("KaTeX_")) {
-                        matched.push(t);
-                    }
-                }
-                rulesText = matched.join("\n");
+            const rules = sheet.cssRules;
+            if (rules) {
+                rawCss = [...rules].map(r => r.cssText).join("\n");
             }
         } catch {
             if (sheet.href) {
-                const rawCss = await fetchExternalText(sheet.href);
-                if (rawCss && (rawCss.includes(".katex") || rawCss.includes("KaTeX_"))) {
-                    rulesText = rawCss;
-                }
+                const fetched = await fetchExternalText(sheet.href);
+                if (fetched) rawCss = fetched;
             }
         }
 
-        if (rulesText) {
-            const { css, fontUrls } = extractKatexBlocksFromCssText(rulesText, baseHref);
-            if (css) {
-                collectedCss.push(css);
-                fontUrls.forEach(u => allFontUrls.add(u));
-            }
-        }
+        if (!rawCss) continue;
+
+        // Disable OS dark-mode media queries so PDF/export always renders in clean light mode.
+        rawCss = rawCss.replace(
+            /\(\s*prefers-color-scheme\s*:\s*dark\s*\)/gi,
+            "(prefers-color-scheme: __rc_disabled__)"
+        );
+
+        const { css, katexFontUrls } = resolveCssUrls(rawCss, baseHref);
+        cssParts.push(css);
+        katexFontUrls.forEach(u => allKatexFonts.add(u));
     }
 
-    let finalCss = collectedCss.join("\n");
-    if (!finalCss) return { css: "", hasFonts: false };
-
-    const woff2Urls = [...allFontUrls].filter(u => /\.woff2(\?|$)/i.test(u));
-    let inlinedCount = 0;
+    let combinedCss = cssParts.join("\n");
+    const fontUrlList = [...allKatexFonts];
+    let inlinedKatexFonts = 0;
 
     await Promise.all(
-        woff2Urls.map(async url => {
+        fontUrlList.map(async url => {
             const dataUrl = await fetchExternalDataUrl(url);
             if (dataUrl) {
-                finalCss = finalCss.split(url).join(dataUrl);
-                inlinedCount++;
+                combinedCss = combinedCss.split(url).join(dataUrl);
+                inlinedKatexFonts++;
             }
         })
     );
 
-    const hasFonts =
-        woff2Urls.length > 0 &&
-        inlinedCount === woff2Urls.length &&
-        /\.katex\b/.test(finalCss);
+    const hasKatexCss = /\.katex\b/.test(combinedCss);
+    const hasCompleteKatexFonts =
+        hasKatexCss &&
+        (fontUrlList.length === 0 || inlinedKatexFonts === fontUrlList.length);
 
-    return { css: finalCss, hasFonts };
+    return {
+        css: combinedCss,
+        hasKatexCss,
+        hasCompleteKatexFonts
+    };
 }
 
-async function normalizeMathElements(root) {
-    const katexContainers = [...root.querySelectorAll(".katex-display, .katex")];
-    if (katexContainers.length === 0) {
-        root.querySelectorAll("math").forEach(mathEl => mathEl.removeAttribute("style"));
-        return "";
-    }
+function preserveCanvases(sourceRoot, cloneRoot, pageIsDark) {
+    const sourceCanvases = [...sourceRoot.querySelectorAll("canvas")];
+    const cloneCanvases = [...cloneRoot.querySelectorAll("canvas")];
 
-    const { css: katexCss, hasFonts } = await extractAndInlineKatexCss();
-
-    if (hasFonts && katexCss) {
-        root.querySelectorAll(".katex .katex-mathml").forEach(el => {
-            el.style.cssText =
-                "position:absolute;clip:rect(1px,1px,1px,1px);padding:0;border:0;height:1px;width:1px;overflow:hidden;";
-        });
-        return katexCss;
-    }
-
-    // Fallback: promote semantic MathML (<math>) so equations render cleanly without overlapping glyphs.
-    for (const node of katexContainers) {
-        if (!node.isConnected) continue;
-        const isDisplay =
-            node.classList.contains("katex-display") ||
-            Boolean(node.closest(".katex-display"));
-        const mathEl = node.querySelector(".katex-mathml math, math");
-        if (mathEl) {
-            const cleanMath = mathEl.cloneNode(true);
-            cleanMath.removeAttribute("style");
-            if (isDisplay) {
-                cleanMath.setAttribute("display", "block");
-            }
-            node.replaceWith(cleanMath);
+    sourceCanvases.forEach((sourceCanvas, idx) => {
+        const targetCanvas = cloneCanvases[idx];
+        if (!targetCanvas || sourceCanvas.width === 0 || sourceCanvas.height === 0) {
+            return;
         }
-    }
+        try {
+            const rect = sourceCanvas.getBoundingClientRect();
+            let dataUrl;
+            const darkAncestorBg = pageIsDark ? findEffectiveDarkBg(sourceCanvas) : null;
 
-    root.querySelectorAll("math").forEach(mathEl => mathEl.removeAttribute("style"));
-    return "";
+            if (darkAncestorBg) {
+                const temp = document.createElement("canvas");
+                temp.width = sourceCanvas.width;
+                temp.height = sourceCanvas.height;
+                const tctx = temp.getContext("2d");
+                if (tctx) {
+                    tctx.fillStyle = darkAncestorBg;
+                    tctx.fillRect(0, 0, temp.width, temp.height);
+                    tctx.drawImage(sourceCanvas, 0, 0);
+                    dataUrl = temp.toDataURL("image/png");
+                } else {
+                    dataUrl = sourceCanvas.toDataURL("image/png");
+                }
+            } else {
+                dataUrl = sourceCanvas.toDataURL("image/png");
+            }
+
+            const image = document.createElement("img");
+            image.src = dataUrl;
+            image.alt = sourceCanvas.getAttribute("aria-label") || "Captured chart";
+            image.className = "rc-captured-chart";
+            if (rect.width > 0) {
+                image.style.width = `${Math.round(rect.width)}px`;
+            }
+            image.style.maxWidth = "100%";
+            image.style.height = "auto";
+            image.style.display = "block";
+            targetCanvas.replaceWith(image);
+        } catch {
+            // Leave tainted canvas untouched if unreadable.
+        }
+    });
 }
 
-function processVisualAndSemanticNodes(source, target, parentBgIsDark = false, insideCode = false) {
-    if (
-        source.nodeType !== Node.ELEMENT_NODE ||
-        target.nodeType !== Node.ELEMENT_NODE
-    ) {
-        return;
-    }
+function preserveSvgChartsAndFlowcharts(sourceRoot, cloneRoot, pageIsDark) {
+    const sourceSvgs = [...sourceRoot.querySelectorAll("svg")];
+    const cloneSvgs = [...cloneRoot.querySelectorAll("svg")];
 
-    const tag = source.tagName;
+    sourceSvgs.forEach((sourceSvg, idx) => {
+        const targetSvg = cloneSvgs[idx];
+        if (!targetSvg) return;
 
-    // Preserve MathML and KaTeX untouched internally; only set clean ink color on container.
-    if (
-        tag === "MATH" ||
-        source.classList.contains("katex") ||
-        source.classList.contains("katex-display") ||
-        source.classList.contains("katex-mathml")
-    ) {
-        target.style.color = "#1f2937";
-        return;
-    }
+        // Skip KaTeX math SVGs (handled by KaTeX CSS).
+        if (sourceSvg.closest(".katex")) return;
 
-    // Convert Canvas charts to PNG images.
-    if (tag === "CANVAS") {
-        preserveCanvasAsImage(source, target);
-        return;
-    }
+        const rect = sourceSvg.getBoundingClientRect();
 
-    // Preserve SVG charts & diagrams (and drop tiny decorative UI icons).
-    if (tag === "svg" || tag === "SVG") {
-        preserveSvgChart(source, target, parentBgIsDark);
-        return;
-    }
+        if (!targetSvg.getAttribute("xmlns")) {
+            targetSvg.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        }
+        if (
+            !targetSvg.getAttribute("viewBox") &&
+            rect.width > 0 &&
+            rect.height > 0
+        ) {
+            targetSvg.setAttribute("viewBox", `0 0 ${rect.width} ${rect.height}`);
+        }
+        if (rect.width > 26 && rect.height > 26) {
+            if (!targetSvg.getAttribute("width")) {
+                targetSvg.setAttribute("width", String(Math.round(rect.width)));
+            }
+            if (!targetSvg.getAttribute("height")) {
+                targetSvg.setAttribute("height", String(Math.round(rect.height)));
+            }
+            targetSvg.style.maxWidth = "100%";
+            targetSvg.style.height = "auto";
+        }
 
-    // Strip all original Tailwind layout classes & inline style clutter on normal elements
-    // so ChatGPT's external layout wrappers never collide or overlap in standalone/PDF view.
-    target.removeAttribute("style");
+        // Preserve computed colors/fills/strokes inside SVG flowcharts & <foreignObject> labels
+        // especially when source page was in Dark Mode.
+        const srcNodes = [sourceSvg, ...sourceSvg.querySelectorAll("*")];
+        const dstNodes = [targetSvg, ...targetSvg.querySelectorAll("*")];
 
-    const styles = getComputedStyle(source);
+        for (let i = 0; i < srcNodes.length; i++) {
+            const s = srcNodes[i];
+            const d = dstNodes[i];
+            if (!s || !d) continue;
 
-    // Hide invisible or decorative aria-hidden overlays.
-    if (
-        styles.display === "none" ||
-        styles.visibility === "hidden" ||
-        (source.getAttribute("aria-hidden") === "true" &&
-            !source.classList.contains("katex-html") &&
-            !source.closest(".katex") &&
-            !insideCode)
-    ) {
-        target.setAttribute("data-rc-remove", "1");
-        return;
-    }
+            const cs = getComputedStyle(s);
+            const isForeignHtml = Boolean(s.closest("foreignObject"));
 
-    const isCodeBlock = insideCode || tag === "PRE" || tag === "CODE";
+            if (isForeignHtml) {
+                const bg = colorToRgba(cs.backgroundColor);
+                const hasDarkBg = Boolean(bg && bg.a > 0.25 && getLuminance(bg) < 0.35);
+                if (bg && bg.a > 0.15) {
+                    d.style.backgroundColor = `rgba(${bg.r}, ${bg.g}, ${bg.b}, ${Number(bg.a.toFixed(3))})`;
+                }
+                const col = colorToRgba(cs.color);
+                if (pageIsDark && !hasDarkBg && col && getLuminance(col) > 0.65) {
+                    d.style.color = "#1f2937";
+                } else if (col) {
+                    d.style.color = `rgba(${col.r}, ${col.g}, ${col.b}, ${Number(col.a.toFixed(3))})`;
+                }
+                if (cs.borderTopWidth && cs.borderTopWidth !== "0px") {
+                    d.style.border = `${cs.borderTopWidth} ${cs.borderTopStyle} ${cs.borderTopColor}`;
+                }
+                if (cs.borderRadius && cs.borderRadius !== "0px") {
+                    d.style.borderRadius = cs.borderRadius;
+                }
+                d.style.fontFamily = cs.fontFamily;
+                d.style.fontSize = cs.fontSize;
+                d.style.fontWeight = cs.fontWeight;
+                d.style.lineHeight = cs.lineHeight;
+                d.style.textAlign = cs.textAlign;
+                continue;
+            }
 
-    // Style <pre> code cards faithfully (preserving light or dark theme from source ChatGPT).
-    if (tag === "PRE") {
-        const bgRgba = colorToRgba(styles.getPropertyValue("background-color"));
-        const innerCode = source.querySelector("code");
-        const codeBgRgba = innerCode
-            ? colorToRgba(getComputedStyle(innerCode).getPropertyValue("background-color"))
+            // Standard SVG elements (path, rect, circle, text, line, polygon, marker)
+            const tag = s.tagName.toLowerCase();
+            if (
+                tag === "text" ||
+                tag === "tspan" ||
+                tag === "path" ||
+                tag === "line" ||
+                tag === "polyline" ||
+                tag === "polygon" ||
+                tag === "rect" ||
+                tag === "circle" ||
+                tag === "ellipse"
+            ) {
+                const fillRgb = colorToRgba(cs.fill);
+                const strokeRgb = colorToRgba(cs.stroke);
+
+                if (
+                    pageIsDark &&
+                    (tag === "text" || tag === "tspan") &&
+                    fillRgb &&
+                    fillRgb.a > 0.2 &&
+                    getLuminance(fillRgb) > 0.72
+                ) {
+                    // Check if text sits inside a dark-filled node rect/group
+                    const parentShape = s.closest("g")?.querySelector("rect, circle, polygon, path");
+                    const parentFill = parentShape ? colorToRgba(getComputedStyle(parentShape).fill) : null;
+                    const parentIsDark = Boolean(
+                        parentFill && parentFill.a > 0.4 && getLuminance(parentFill) < 0.35
+                    );
+                    if (!parentIsDark) {
+                        d.style.fill = "#1f2937";
+                    } else {
+                        d.style.fill = cs.fill;
+                    }
+                } else if (cs.fill && cs.fill !== "none") {
+                    d.style.fill = cs.fill;
+                }
+
+                if (
+                    pageIsDark &&
+                    strokeRgb &&
+                    strokeRgb.a > 0.2 &&
+                    getLuminance(strokeRgb) > 0.78 &&
+                    (tag === "path" || tag === "line" || tag === "polyline" || tag === "polygon")
+                ) {
+                    d.style.stroke = "#334155";
+                } else if (cs.stroke && cs.stroke !== "none") {
+                    d.style.stroke = cs.stroke;
+                }
+
+                if (cs.strokeWidth) d.style.strokeWidth = cs.strokeWidth;
+                if (tag === "text" || tag === "tspan") {
+                    d.style.fontFamily = cs.fontFamily;
+                    d.style.fontSize = cs.fontSize;
+                    d.style.fontWeight = cs.fontWeight;
+                    d.style.textAnchor = cs.textAnchor;
+                }
+            }
+        }
+    });
+}
+
+function tagAsciiAndCodeBlocks(sourceRoot, cloneRoot) {
+    const sourcePres = [...sourceRoot.querySelectorAll("pre")];
+    const clonePres = [...cloneRoot.querySelectorAll("pre")];
+
+    sourcePres.forEach((srcPre, idx) => {
+        const dstPre = clonePres[idx];
+        if (!dstPre) return;
+
+        const txt = srcPre.textContent || "";
+        const isBoxDiagram =
+            /[┌┐└┘│─├┤┬┴┼╔╗╚╝║═▲▼◄►]/.test(txt) ||
+            /(\+[-=]{2,}\+|[-|]{2,}\s*>)/.test(txt);
+
+        if (isBoxDiagram) {
+            dstPre.classList.add("rc-ascii-diagram");
+        }
+
+        // Preserve dark code blocks accurately on light paper
+        const bgRgba = colorToRgba(getComputedStyle(srcPre).backgroundColor);
+        const codeEl = srcPre.querySelector("code");
+        const codeBg = codeEl
+            ? colorToRgba(getComputedStyle(codeEl).backgroundColor)
             : null;
         const effectiveBg =
-            bgRgba && bgRgba.a > 0.2 ? bgRgba : codeBgRgba && codeBgRgba.a > 0.2 ? codeBgRgba : null;
-        const preIsDark = Boolean(effectiveBg && getLuminance(effectiveBg) < 0.35);
+            bgRgba && bgRgba.a > 0.25 ? bgRgba : codeBg && codeBg.a > 0.25 ? codeBg : null;
 
-        target.className = preIsDark ? "rc-pre rc-pre-dark" : "rc-pre rc-pre-light";
-
-        const originalChildren = source.childNodes;
-        const copiedChildren = [...target.childNodes];
-        for (let i = 0; i < originalChildren.length; i++) {
-            if (copiedChildren[i]) {
-                processVisualAndSemanticNodes(
-                    originalChildren[i],
-                    copiedChildren[i],
-                    preIsDark,
-                    true
-                );
-            }
+        if (effectiveBg && getLuminance(effectiveBg) < 0.35) {
+            dstPre.classList.add("rc-dark-code");
+            // Snapshot exact token colors so dark code block syntax highlighting remains sharp
+            const srcSpans = [...srcPre.querySelectorAll("code span")];
+            const dstSpans = [...dstPre.querySelectorAll("code span")];
+            srcSpans.forEach((sp, sIdx) => {
+                if (dstSpans[sIdx]) {
+                    dstSpans[sIdx].style.color = getComputedStyle(sp).color;
+                }
+            });
         }
-        return;
-    }
+    });
+}
 
-    // Preserve syntax-highlighting colors, bold, italic inside code blocks.
-    if (insideCode) {
-        const colorVal = styles.getPropertyValue("color");
-        const fw = styles.getPropertyValue("font-weight");
-        const fs = styles.getPropertyValue("font-style");
+function normalizeDarkModeInlineColors(sourceRoot, cloneRoot, pageIsDark) {
+    if (!pageIsDark) return;
+    const srcEls = [sourceRoot, ...sourceRoot.querySelectorAll("*")];
+    const dstEls = [cloneRoot, ...cloneRoot.querySelectorAll("*")];
 
-        if (tag === "SPAN") {
-            target.style.color = normalizeColorForBackground(
-                colorVal,
-                parentBgIsDark,
-                "#1f2328",
-                "#e6edf3"
-            );
-            if (fw && fw !== "400" && fw !== "normal") {
-                target.style.fontWeight = fw;
-            }
-            if (fs && fs !== "normal") {
-                target.style.fontStyle = fs;
-            }
-        } else if (tag === "DIV" && !source.querySelector("code")) {
-            // Code block language label header (e.g. "python", "javascript")
-            const txt = (source.textContent || "").trim();
-            if (txt && txt.length <= 40) {
-                target.className = "rc-code-header";
-            } else if (!txt && !source.querySelector("img, svg, canvas")) {
-                target.setAttribute("data-rc-remove", "1");
-            }
+    for (let i = 0; i < srcEls.length; i++) {
+        const s = srcEls[i];
+        const d = dstEls[i];
+        if (!s || !d) continue;
+        if (s.closest("svg, pre, .katex")) continue;
+
+        const cs = getComputedStyle(s);
+        const bg = colorToRgba(cs.backgroundColor);
+        if (bg && bg.a > 0.25 && getLuminance(bg) < 0.35) {
+            // Preserve dark card/callout container with its light text
+            d.style.backgroundColor = `rgba(${bg.r}, ${bg.g}, ${bg.b}, ${Number(bg.a.toFixed(3))})`;
+            d.style.color = cs.color;
+            continue;
         }
-
-        const originalChildren = source.childNodes;
-        const copiedChildren = [...target.childNodes];
-        for (let i = 0; i < originalChildren.length; i++) {
-            if (copiedChildren[i]) {
-                processVisualAndSemanticNodes(
-                    originalChildren[i],
-                    copiedChildren[i],
-                    parentBgIsDark,
-                    true
-                );
-            }
-        }
-        return;
-    }
-
-    // Preserve table cell text alignment (left/center/right).
-    if (tag === "TH" || tag === "TD") {
-        const ta = styles.getPropertyValue("text-align");
-        if (ta && ta !== "start") {
-            target.style.textAlign = ta;
-        }
-    }
-
-    // Preserve explicit inline emphasis & custom accent colors on spans/marks.
-    if (tag === "SPAN" || tag === "MARK") {
-        const fw = styles.getPropertyValue("font-weight");
-        const fs = styles.getPropertyValue("font-style");
-        const td = styles.getPropertyValue("text-decoration-line");
-        if (fw && Number(fw) >= 600) target.style.fontWeight = fw;
-        if (fs && fs !== "normal") target.style.fontStyle = fs;
-        if (td && td !== "none") target.style.textDecoration = td;
-    }
-
-    if (tag === "MARK") {
-        const bg = styles.getPropertyValue("background-color");
-        const bgRgba = colorToRgba(bg);
-        if (bgRgba && bgRgba.a > 0.2) {
-            target.style.backgroundColor = `rgba(${bgRgba.r}, ${bgRgba.g}, ${bgRgba.b}, ${Number(bgRgba.a.toFixed(3))})`;
-        }
-    }
-
-    // Keep clean class hooks for .katex / .katex-display / .katex-html, strip ChatGPT Tailwind classes elsewhere.
-    if (
-        !target.classList.contains("katex") &&
-        !target.classList.contains("katex-display") &&
-        !target.classList.contains("katex-html") &&
-        !target.classList.contains("katex-mathml")
-    ) {
-        target.removeAttribute("class");
-    }
-
-    const originalChildren = source.childNodes;
-    const copiedChildren = [...target.childNodes];
-
-    for (let i = 0; i < originalChildren.length; i++) {
-        if (copiedChildren[i]) {
-            processVisualAndSemanticNodes(
-                originalChildren[i],
-                copiedChildren[i],
-                parentBgIsDark,
-                isCodeBlock
-            );
+        const col = colorToRgba(cs.color);
+        if (col && col.a > 0.1 && getLuminance(col) > 0.55) {
+            d.style.color = "#0d0d0d";
         }
     }
 }
@@ -647,10 +537,6 @@ async function embedImages(sourceRoot, cloneRoot) {
 
             img.removeAttribute("srcset");
             img.removeAttribute("loading");
-            img.style.maxWidth = "100%";
-            img.style.height = "auto";
-            img.style.display = "block";
-            img.style.margin = "12px 0";
 
             if (!src || src.startsWith("data:")) return;
 
@@ -665,14 +551,14 @@ async function embedImages(sourceRoot, cloneRoot) {
             try {
                 dataUrl = await fetchImageAsDataUrl(absoluteUrl, "include");
             } catch {
-                // Retry without credentials for CORS-enabled public CDNs.
+                // Retry without credentials.
             }
 
             if (!dataUrl) {
                 try {
                     dataUrl = await fetchImageAsDataUrl(absoluteUrl, "omit");
                 } catch {
-                    // Fallback to already-decoded DOM image via canvas.
+                    // Fallback to canvas snapshot.
                 }
             }
 
@@ -689,16 +575,44 @@ async function embedImages(sourceRoot, cloneRoot) {
     );
 }
 
+function normalizeMathFallback(root, hasCompleteKatexFonts) {
+    if (hasCompleteKatexFonts) {
+        root.querySelectorAll(".katex .katex-mathml").forEach(el => {
+            el.style.cssText =
+                "position:absolute;clip:rect(1px,1px,1px,1px);padding:0;border:0;height:1px;width:1px;overflow:hidden;";
+        });
+        return;
+    }
+
+    const katexContainers = [...root.querySelectorAll(".katex-display, .katex")];
+    for (const node of katexContainers) {
+        if (!node.isConnected) continue;
+        const isDisplay =
+            node.classList.contains("katex-display") ||
+            Boolean(node.closest(".katex-display"));
+        const mathEl = node.querySelector(".katex-mathml math, math");
+        if (mathEl) {
+            const cleanMath = mathEl.cloneNode(true);
+            cleanMath.removeAttribute("style");
+            if (isDisplay) {
+                cleanMath.setAttribute("display", "block");
+            }
+            node.replaceWith(cleanMath);
+        }
+    }
+    root.querySelectorAll("math").forEach(m => m.removeAttribute("style"));
+}
+
 function removeUnwantedControls(root) {
     root.querySelectorAll(
-        '[data-rc-remove="1"], script, noscript, [data-testid*="copy"], ' +
+        'script, noscript, [data-testid*="copy"], ' +
             '[data-testid*="vote"], [aria-label="Copy"], ' +
             '[aria-label="Copy code"], [aria-label*="Read aloud"], ' +
             '[aria-label*="Good response"], [aria-label*="Bad response"]'
     ).forEach(element => element.remove());
 
     root.querySelectorAll("button").forEach(btn => {
-        if (btn.querySelector("img, canvas, table, pre, math")) {
+        if (btn.querySelector("img, canvas, table, pre, math, svg.flowchart, svg[id*='mermaid']")) {
             btn.replaceWith(...btn.childNodes);
         } else {
             btn.remove();
@@ -707,12 +621,11 @@ function removeUnwantedControls(root) {
 
     root.querySelectorAll("*").forEach(el => {
         const cls = typeof el.className === "string" ? el.className : "";
-        if (/\bsr-only\b/.test(cls)) {
+        if (/\bsr-only\b/.test(cls) && !el.closest(".katex")) {
             el.remove();
         }
     });
 
-    // Remove "ChatGPT said:" if it survived without .sr-only class
     root.querySelectorAll("h1, h2, h3, h4, h5, h6").forEach(h => {
         const t = (h.textContent || "").trim().toLowerCase();
         if (t === "chatgpt said:" || t === "chatgpt said") {
@@ -990,8 +903,7 @@ async function captureAnswer() {
         );
     }
 
-    // Prefer the clean prose/markdown block inside the turn if it holds all main content,
-    // avoiding ChatGPT's outer avatar/action-row grid/flex wrappers.
+    // Prefer the .markdown/.prose body if it holds all main media, avoiding outer avatar/toolbar columns.
     const innerMarkdown = original.querySelector(".markdown.prose, .markdown");
     if (
         innerMarkdown &&
@@ -1010,219 +922,122 @@ async function captureAnswer() {
         }
     }
 
+    const pageIsDark = isPageDarkMode();
     const clone = original.cloneNode(true);
 
-    // Strip ChatGPT UI layout wrappers & preserve semantic structure, syntax colors, canvas & SVG charts.
-    processVisualAndSemanticNodes(original, clone, false, false);
+    // 1. Preserve Canvas charts & SVG/Mermaid flowcharts (including <foreignObject>)
+    preserveCanvases(original, clone, pageIsDark);
+    preserveSvgChartsAndFlowcharts(original, clone, pageIsDark);
 
-    // Embed accessible & authenticated images.
+    // 2. Tag ASCII flowcharts & dark code blocks with syntax token colors
+    tagAsciiAndCodeBlocks(original, clone);
+
+    // 3. Normalize any dark-mode inline text colors on light paper
+    normalizeDarkModeInlineColors(original, clone, pageIsDark);
+
+    // 4. Embed images as data URLs
     await embedImages(original, clone);
 
-    // Remove buttons, hidden flags, and "ChatGPT said:" headings.
+    // 5. Strip ChatGPT action buttons, scripts, and "ChatGPT said:" headings
     removeUnwantedControls(clone);
 
-    // Inline KaTeX CSS & woff2 fonts if 100% available, otherwise promote clean native MathML.
-    const extraKatexCss = await normalizeMathElements(clone);
+    // 6. Extract ChatGPT's actual stylesheets (Tailwind, prose, typography, tables, KaTeX + woff2 fonts)
+    const { css: pageCss, hasCompleteKatexFonts } = await extractPageStylesheets();
+
+    // 7. Keep KaTeX intact when fonts loaded, otherwise promote clean native MathML
+    normalizeMathFallback(clone, hasCompleteKatexFonts);
 
     const html = `<!DOCTYPE html>
-<html>
+<html class="light" data-theme="light">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Saved ChatGPT Answer</title>
-<style>
-  @page {
-    size: auto;
-    margin: 14mm;
-  }
-  * {
-    box-sizing: border-box;
-    -webkit-print-color-adjust: exact;
-    print-color-adjust: exact;
-  }
+<style id="rc-fallback-base">
   body {
     font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     font-size: 15px;
     line-height: 1.65;
-    color: #1f2937;
+    color: #0d0d0d;
     background: #ffffff;
-    max-width: 820px;
-    margin: 28px auto;
-    padding: 20px;
-    overflow-wrap: break-word;
+  }
+  ul { list-style-type: disc; padding-left: 1.65em; }
+  ol { list-style-type: decimal; padding-left: 1.65em; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { border: 1px solid #d1d5db; padding: 8px 10px; text-align: left; vertical-align: top; }
+  math { font-family: "Cambria Math", "Latin Modern Math", "STIX Two Math", serif; font-size: 1.06em; }
+  math[display="block"] { display: block; margin: 14px auto; text-align: center; font-size: 1.15em; }
+</style>
+<style id="rc-page-stylesheets">
+${pageCss}
+</style>
+<style id="rc-print-overrides">
+  @page {
+    size: auto;
+    margin: 14mm;
+  }
+  html, body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    position: static !important;
+    background: #ffffff !important;
+    color: #0d0d0d !important;
+    color-scheme: light !important;
+    max-width: 840px !important;
+    margin: 24px auto !important;
+    padding: 20px !important;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  .rc-answer-root, .rc-answer-root * {
+    max-width: 100%;
+  }
+  .rc-answer-root [class*="overflow-x"],
+  .rc-answer-root [class*="overflow-auto"],
+  .rc-answer-root [class*="overflow-hidden"] {
+    overflow: visible !important;
+  }
+  img, svg:not(.katex svg), figure, canvas {
+    max-width: 100% !important;
+    height: auto !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
   h1, h2, h3, h4, h5, h6 {
-    color: #111827;
-    font-weight: 600;
-    line-height: 1.3;
-    margin: 1.25em 0 0.5em;
     break-after: avoid;
     page-break-after: avoid;
   }
-  h1 { font-size: 1.65em; }
-  h2 { font-size: 1.35em; }
-  h3 { font-size: 1.15em; }
-  h4 { font-size: 1.05em; }
-  p {
-    margin: 0.7em 0;
+  thead { display: table-header-group; }
+  tr { break-inside: avoid; page-break-inside: avoid; }
+  pre:not(.rc-ascii-diagram), pre:not(.rc-ascii-diagram) code {
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
   }
-  ul, ol {
-    margin: 0.7em 0;
-    padding-left: 1.65em;
+  pre.rc-ascii-diagram, pre.rc-ascii-diagram code {
+    white-space: pre !important;
+    font-size: 11.5px !important;
+    line-height: 1.35 !important;
+    overflow-x: auto !important;
   }
-  ul {
-    list-style-type: disc;
-  }
-  ol {
-    list-style-type: decimal;
-  }
-  li {
-    margin: 0.35em 0;
-  }
-  li > p {
-    margin: 0.25em 0;
-  }
-  a {
-    color: #1d4ed8;
-    text-decoration: underline;
-  }
-  strong, b {
-    font-weight: 600;
-    color: #111827;
-  }
-  em, i {
-    font-style: italic;
-  }
-  hr {
-    border: 0;
-    border-top: 1px solid #e2e8f0;
-    margin: 1.4em 0;
-  }
-  blockquote {
-    border-left: 4px solid #cbd5e1;
-    margin: 1em 0;
-    padding: 0.25em 0 0.25em 1em;
-    color: #334155;
-  }
-  img, canvas, svg:not(.katex svg) {
-    max-width: 100%;
-    height: auto;
-    display: block;
-    margin: 12px 0;
-  }
-  img, svg, figure {
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-  table {
-    border-collapse: collapse;
-    width: 100%;
-    margin: 14px 0;
-    font-size: 0.92em;
-  }
-  th, td {
-    border: 1px solid #cbd5e1;
-    padding: 8px 12px;
-    text-align: left;
-    vertical-align: top;
-    word-break: break-word;
-  }
-  th {
-    background-color: #f1f5f9;
-    font-weight: 600;
-    color: #0f172a;
-  }
-  thead {
-    display: table-header-group;
-  }
-  tr {
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-  pre, pre.rc-pre {
-    border-radius: 8px;
-    margin: 14px 0;
-    padding: 0;
-    overflow-x: visible;
-    white-space: normal;
-    font-size: 13px;
-    line-height: 1.5;
-  }
-  pre.rc-pre-light, pre:not(.rc-pre-dark) {
-    background: #f6f8fa;
-    color: #1f2328;
-    border: 1px solid #d0d7de;
-  }
-  pre.rc-pre-dark {
-    background: #161b22;
-    color: #e6edf3;
-    border: 1px solid #30363d;
-  }
-  pre .rc-code-header {
-    padding: 7px 14px;
-    font-family: ui-sans-serif, system-ui, sans-serif;
-    font-size: 12px;
-    font-weight: 600;
-    text-transform: lowercase;
-    border-bottom: 1px solid rgba(148, 163, 184, 0.25);
-  }
-  pre.rc-pre-light .rc-code-header {
-    background: #eaeef2;
-    color: #475569;
-  }
-  pre.rc-pre-dark .rc-code-header {
-    background: #21262d;
-    color: #cbd5e1;
-  }
-  pre code {
-    display: block;
-    padding: 12px 14px;
-    background: transparent;
-    color: inherit;
-    white-space: pre-wrap;
-    word-break: break-word;
-  }
-  code {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    font-size: 0.9em;
-  }
-  :not(pre) > code {
-    background: #f1f5f9;
-    color: #0f172a;
-    padding: 2px 5px;
-    border-radius: 4px;
-  }
-  math {
-    font-family: "Cambria Math", "Latin Modern Math", "STIX Two Math", serif;
-    font-size: 1.06em;
-  }
-  math[display="block"] {
-    display: block;
-    margin: 14px auto;
-    text-align: center;
-    font-size: 1.15em;
-    break-inside: avoid;
-    page-break-inside: avoid;
-  }
-  .katex {
-    line-height: 1.2 !important;
-    text-indent: 0;
-  }
-  .katex, .katex * {
-    box-sizing: content-box;
+  pre.rc-dark-code {
+    background: #161b22 !important;
+    color: #e6edf3 !important;
+    border-radius: 8px !important;
   }
   @media print {
-    body {
-      margin: 0;
-      padding: 0;
-      max-width: none;
+    html, body {
+      margin: 0 !important;
+      padding: 0 !important;
+      max-width: none !important;
     }
   }
-  ${extraKatexCss}
 </style>
 </head>
-<body>
+<body class="light">
+<div class="rc-answer-root light">
 ${clone.outerHTML}
+</div>
 </body>
 </html>`;
 

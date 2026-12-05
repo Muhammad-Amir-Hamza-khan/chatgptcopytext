@@ -5,57 +5,65 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>ResponseCloner — Print / Save as PDF</title>
     <style id="rc-viewer-base-style">
-        body {
+        html, body {
             margin: 0;
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+            padding: 0;
             background: #f8fafc;
             color: #172033;
+            height: auto !important;
+            overflow: visible !important;
         }
-        .rc-toolbar {
-            display: flex;
-            align-items: center;
-            gap: 10px;
-            padding: 12px 20px;
-            background: #172033;
-            color: #ffffff;
-            position: sticky;
-            top: 0;
-            z-index: 9999;
+        #rc-toolbar {
+            display: flex !important;
+            align-items: center !important;
+            gap: 10px !important;
+            padding: 12px 20px !important;
+            background: #172033 !important;
+            color: #ffffff !important;
+            font-family: Arial, sans-serif !important;
+            font-size: 14px !important;
+            position: sticky !important;
+            top: 0 !important;
+            z-index: 99999 !important;
+            box-sizing: border-box !important;
         }
-        .rc-toolbar strong {
-            margin-right: auto;
+        #rc-toolbar strong {
+            margin-right: auto !important;
+            color: #ffffff !important;
+            font-weight: bold !important;
         }
-        .rc-toolbar button {
-            padding: 8px 14px;
-            border: 0;
-            border-radius: 6px;
-            cursor: pointer;
-            font-weight: bold;
-            background: #166534;
-            color: #ffffff;
+        #rc-toolbar button {
+            padding: 8px 14px !important;
+            border: 0 !important;
+            border-radius: 6px !important;
+            cursor: pointer !important;
+            font-weight: bold !important;
+            font-size: 13px !important;
+            background: #166534 !important;
+            color: #ffffff !important;
         }
-        .rc-toolbar button.secondary {
-            background: #334155;
+        #rc-toolbar button.secondary {
+            background: #334155 !important;
         }
-        #status {
-            font-size: 12px;
-            color: #cbd5e1;
+        #rc-toolbar #status {
+            font-size: 12px !important;
+            color: #cbd5e1 !important;
         }
         #rc-content {
             max-width: 860px;
             margin: 24px auto;
             padding: 28px;
             background: #ffffff;
-            color: #1f2937;
+            color: #0d0d0d;
             border: 1px solid #cbd5e1;
             border-radius: 8px;
-            line-height: 1.65;
+            box-sizing: border-box;
         }
         @media print {
-            .rc-toolbar {
+            #rc-toolbar {
                 display: none !important;
             }
-            body {
+            html, body {
                 background: #ffffff !important;
             }
             #rc-content {
@@ -68,14 +76,14 @@
         }
     </style>
 </head>
-<body>
-    <div class="rc-toolbar">
+<body class="light">
+    <div id="rc-toolbar">
         <strong>ResponseCloner PDF Preview</strong>
         <span id="status">Loading captured answer...</span>
         <button id="printBtn">Save as PDF / Print</button>
         <button id="downloadBtn" class="secondary">Download HTML</button>
     </div>
-    <main id="rc-content">Loading...</main>
+    <main id="rc-content" class="light">Loading...</main>
     <script src="viewer.js"></script>
 </body>
 </html>

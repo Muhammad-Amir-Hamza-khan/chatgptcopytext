@@ -34,9 +34,17 @@
     const params = new URLSearchParams(location.search);
     const shouldAutoPrint = params.get("autoprint") === "1";
 
+    function scopeCapturedCssForViewer(cssText) {
+        return cssText
+            .replace(/\bhtml\s*,\s*body\b/gi, "#rc-content")
+            .replace(/\bbody\s*\{/gi, "#rc-content {")
+            .replace(/\bhtml\s*\{/gi, "#rc-content {");
+    }
+
     function loadHtml(html) {
         if (!html) {
-            contentEl.textContent = "No captured answer found. Go back to ChatGPT and click Capture latest answer.";
+            contentEl.textContent =
+                "No captured answer found. Go back to ChatGPT and click Capture latest answer.";
             statusEl.textContent = "Nothing captured yet.";
             return;
         }
@@ -45,17 +53,14 @@
         const parser = new DOMParser();
         const doc = parser.parseFromString(html, "text/html");
 
-        // Strip any scripts defensively.
         doc.querySelectorAll("script").forEach(s => s.remove());
 
-        // Inject captured <style> rules (excluding body reset overrides that would affect toolbar).
         document.querySelectorAll("style.rc-captured-style").forEach(s => s.remove());
         doc.querySelectorAll("style").forEach(styleNode => {
             const injected = document.createElement("style");
             injected.className = "rc-captured-style";
-            injected.textContent = (styleNode.textContent || "").replace(
-                /\bbody\s*\{/gi,
-                "#rc-content {"
+            injected.textContent = scopeCapturedCssForViewer(
+                styleNode.textContent || ""
             );
             document.head.appendChild(injected);
         });
