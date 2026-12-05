@@ -59,9 +59,11 @@
         doc.querySelectorAll("style").forEach(styleNode => {
             const injected = document.createElement("style");
             injected.className = "rc-captured-style";
-            injected.textContent = scopeCapturedCssForViewer(
-                styleNode.textContent || ""
-            );
+            const rawCss = styleNode.textContent || "";
+            injected.textContent =
+                styleNode.id === "rc-page-stylesheets"
+                    ? rawCss
+                    : scopeCapturedCssForViewer(rawCss);
             document.head.appendChild(injected);
         });
 

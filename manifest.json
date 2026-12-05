@@ -15,6 +15,8 @@
         "https://chatgpt.com/*",
         "https://chat.openai.com/*",
         "https://*.oaistatic.com/*",
+        "https://*.oaiusercontent.com/*",
+        "https://*.openai.com/*",
         "https://oqlxjypmflilkfkxgrmn.supabase.co/*",
         "http://localhost:3000/*"
     ],

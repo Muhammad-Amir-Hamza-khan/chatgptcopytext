@@ -1,16 +1,18 @@
 <!DOCTYPE html>
-<html>
+<html class="light" data-theme="light">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>ResponseCloner — Print / Save as PDF</title>
     <style id="rc-viewer-base-style">
         html, body {
+            display: block !important;
             margin: 0;
             padding: 0;
-            background: #f8fafc;
+            background: #f8fafc !important;
             color: #172033;
             height: auto !important;
+            min-height: 100%;
             overflow: visible !important;
         }
         #rc-toolbar {
@@ -50,6 +52,7 @@
             color: #cbd5e1 !important;
         }
         #rc-content {
+            display: block !important;
             max-width: 860px;
             margin: 24px auto;
             padding: 28px;

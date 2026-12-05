@@ -183,11 +183,44 @@ function resolveCssUrls(cssText, baseUrl) {
     return { css: resolved, katexFontUrls: [...katexFontUrls] };
 }
 
+async function resolveCssImports(cssText, baseUrl, depth = 0) {
+    if (!cssText || depth > 2) return cssText;
+    const importRegex = /@import\s+(?:url\(\s*(['"]?)([^'")]+)\1\s*\)|(['"])([^'"]+)\3)\s*([^;]*);/gi;
+    const matches = [...cssText.matchAll(importRegex)];
+    if (matches.length === 0) return cssText;
+
+    let out = cssText;
+    for (const m of matches) {
+        const fullStmt = m[0];
+        const rawHref = (m[2] || m[4] || "").trim();
+        const mediaCond = (m[5] || "").trim();
+        if (!rawHref) continue;
+        try {
+            const absUrl = new URL(rawHref, baseUrl || location.href).href;
+            const imported = await fetchExternalText(absUrl);
+            if (!imported) continue;
+            const nested = await resolveCssImports(imported, absUrl, depth + 1);
+            const wrapped = mediaCond ? `@media ${mediaCond} {\n${nested}\n}` : nested;
+            out = out.replace(fullStmt, wrapped);
+        } catch {
+            // Leave unresolvable @import intact.
+        }
+    }
+    return out;
+}
+
 async function extractPageStylesheets() {
     const cssParts = [];
     const allKatexFonts = new Set();
 
     for (const sheet of document.styleSheets) {
+        if (sheet.disabled) continue;
+        const mediaText =
+            sheet.media && sheet.media.mediaText
+                ? sheet.media.mediaText.trim()
+                : "";
+        if (mediaText.toLowerCase() === "print") continue;
+
         const baseHref = sheet.href || location.href;
         let rawCss = "";
 
@@ -195,15 +228,31 @@ async function extractPageStylesheets() {
             const rules = sheet.cssRules;
             if (rules) {
                 rawCss = [...rules].map(r => r.cssText).join("\n");
+                if (
+                    mediaText &&
+                    mediaText.toLowerCase() !== "all" &&
+                    mediaText.toLowerCase() !== "screen"
+                ) {
+                    rawCss = `@media ${mediaText} {\n${rawCss}\n}`;
+                }
             }
         } catch {
             if (sheet.href) {
                 const fetched = await fetchExternalText(sheet.href);
-                if (fetched) rawCss = fetched;
+                if (fetched) {
+                    rawCss =
+                        mediaText &&
+                        mediaText.toLowerCase() !== "all" &&
+                        mediaText.toLowerCase() !== "screen"
+                            ? `@media ${mediaText} {\n${fetched}\n}`
+                            : fetched;
+                }
             }
         }
 
         if (!rawCss) continue;
+
+        rawCss = await resolveCssImports(rawCss, baseHref, 0);
 
         // Disable OS dark-mode media queries so PDF/export always renders in clean light mode.
         rawCss = rawCss.replace(
@@ -240,6 +289,89 @@ async function extractPageStylesheets() {
         hasKatexCss,
         hasCompleteKatexFonts
     };
+}
+
+function preserveStructuralLayout(sourceRoot, cloneRoot) {
+    const srcEls = [sourceRoot, ...sourceRoot.querySelectorAll("*")];
+    const dstEls = [cloneRoot, ...cloneRoot.querySelectorAll("*")];
+
+    for (let i = 0; i < srcEls.length; i++) {
+        const s = srcEls[i];
+        const d = dstEls[i];
+        if (!s || !d) continue;
+        if (s.closest("svg, pre, .katex, math")) continue;
+
+        const cs = getComputedStyle(s);
+
+        if (cs.display === "none") {
+            d.style.display = "none";
+            continue;
+        }
+
+        if (cs.display === "flex" || cs.display === "inline-flex") {
+            d.style.display = cs.display;
+            d.style.flexDirection = cs.flexDirection;
+            d.style.flexWrap = cs.flexWrap;
+            d.style.alignItems = cs.alignItems;
+            d.style.justifyContent = cs.justifyContent;
+            if (cs.rowGap && cs.rowGap !== "normal") d.style.rowGap = cs.rowGap;
+            if (cs.columnGap && cs.columnGap !== "normal") d.style.columnGap = cs.columnGap;
+
+            if (cs.flexDirection === "row" || cs.flexDirection === "row-reverse") {
+                const parentW = s.getBoundingClientRect().width;
+                const sChildren = [...s.children];
+                const dChildren = [...d.children];
+                if (parentW > 0 && sChildren.length > 1) {
+                    sChildren.forEach((sc, cIdx) => {
+                        const dc = dChildren[cIdx];
+                        if (!dc) return;
+                        const scCs = getComputedStyle(sc);
+                        const scW = sc.getBoundingClientRect().width;
+                        dc.style.flexShrink = scCs.flexShrink;
+                        dc.style.flexGrow = scCs.flexGrow;
+                        if (sc.querySelector("img, canvas, svg") && scW > 0 && scW < parentW * 0.85) {
+                            dc.style.maxWidth = `${Math.round(scW)}px`;
+                        } else if (!sc.querySelector("img, canvas, svg") && (sc.textContent || "").trim().length > 0) {
+                            dc.style.minWidth = "0";
+                        }
+                    });
+                }
+            }
+        } else if (cs.display === "grid" || cs.display === "inline-grid") {
+            d.style.display = cs.display;
+            d.style.gridAutoFlow = cs.gridAutoFlow;
+            if (cs.rowGap && cs.rowGap !== "normal") d.style.rowGap = cs.rowGap;
+            if (cs.columnGap && cs.columnGap !== "normal") d.style.columnGap = cs.columnGap;
+            if (cs.alignItems) d.style.alignItems = cs.alignItems;
+            if (cs.justifyItems) d.style.justifyItems = cs.justifyItems;
+
+            const cols = (cs.gridTemplateColumns || "").trim().split(/\s+/).filter(Boolean);
+            if (cols.length > 0 && cols.every(tok => /^[\d.]+px$/i.test(tok))) {
+                if (cols.length === 1) {
+                    d.style.gridTemplateColumns = "minmax(0, 1fr)";
+                } else {
+                    d.style.gridTemplateColumns = cols
+                        .map(tok => `minmax(0, ${Math.max(1, Math.round(parseFloat(tok)))}fr)`)
+                        .join(" ");
+                }
+            }
+        }
+
+        if (
+            s !== sourceRoot &&
+            !s.matches(".markdown, .prose, [data-message-author-role], article") &&
+            s.querySelector("img") &&
+            (cs.overflow === "hidden" || (cs.overflowX === "hidden" && cs.overflowY === "hidden")) &&
+            !s.querySelector("pre, table") &&
+            (s.textContent || "").trim().length < 240
+        ) {
+            d.style.overflow = "hidden";
+            if (cs.borderRadius && cs.borderRadius !== "0px") {
+                d.style.borderRadius = cs.borderRadius;
+            }
+            d.classList.add("rc-media-frame");
+        }
+    }
 }
 
 function preserveCanvases(sourceRoot, cloneRoot, pageIsDark) {
@@ -530,6 +662,86 @@ async function embedImages(sourceRoot, cloneRoot) {
     await Promise.all(
         cloneImages.map(async (img, index) => {
             const sourceImg = sourceImages[index];
+
+            if (sourceImg) {
+                const cs = getComputedStyle(sourceImg);
+                const rect = sourceImg.getBoundingClientRect();
+
+                if (
+                    cs.display === "none" ||
+                    cs.visibility === "hidden" ||
+                    Number(cs.opacity) === 0
+                ) {
+                    img.remove();
+                    return;
+                }
+
+                if (
+                    cs.filter &&
+                    cs.filter.includes("blur(") &&
+                    sourceImg.parentElement &&
+                    sourceImg.parentElement.querySelectorAll("img").length > 1
+                ) {
+                    img.remove();
+                    return;
+                }
+
+                img.style.maxWidth = "100%";
+                if (cs.borderRadius && cs.borderRadius !== "0px") {
+                    img.style.borderRadius = cs.borderRadius;
+                }
+
+                if (rect.width > 0 && rect.height > 0) {
+                    if (rect.width <= 44 && rect.height <= 44) {
+                        img.style.width = `${Math.round(rect.width)}px`;
+                        img.style.height = `${Math.round(rect.height)}px`;
+                        img.style.display =
+                            cs.display === "inline" ? "inline-block" : cs.display;
+                        if (cs.verticalAlign) {
+                            img.style.verticalAlign = cs.verticalAlign;
+                        }
+                    } else {
+                        img.style.width = `${Math.round(rect.width)}px`;
+                        img.style.maxWidth = "100%";
+                        if (
+                            cs.objectFit === "cover" ||
+                            cs.objectFit === "contain" ||
+                            cs.objectFit === "fill"
+                        ) {
+                            img.style.aspectRatio = `${Math.round(rect.width)} / ${Math.round(rect.height)}`;
+                            img.style.height = "auto";
+                            img.style.objectFit = cs.objectFit;
+                            if (cs.objectPosition) {
+                                img.style.objectPosition = cs.objectPosition;
+                            }
+                        } else {
+                            img.style.height = "auto";
+                        }
+
+                        if (cs.position === "absolute") {
+                            const parent = sourceImg.parentElement;
+                            const parentText = parent
+                                ? (parent.textContent || "").trim()
+                                : "";
+                            if (parent && parentText.length === 0) {
+                                img.style.position = "static";
+                                img.style.display = "block";
+                            } else if (parent && img.parentElement) {
+                                const pRect = parent.getBoundingClientRect();
+                                if (pRect.width > 0 && pRect.height > 0) {
+                                    img.parentElement.style.position = "relative";
+                                    img.parentElement.style.width = `${Math.round(pRect.width)}px`;
+                                    img.parentElement.style.maxWidth = "100%";
+                                    img.parentElement.style.aspectRatio = `${Math.round(pRect.width)} / ${Math.round(pRect.height)}`;
+                                }
+                            }
+                        } else if (cs.display === "block" || cs.display === "inline-block") {
+                            img.style.display = cs.display;
+                        }
+                    }
+                }
+            }
+
             const src =
                 (sourceImg && sourceImg.currentSrc) ||
                 img.getAttribute("src") ||
@@ -564,6 +776,10 @@ async function embedImages(sourceRoot, cloneRoot) {
 
             if (!dataUrl && sourceImg) {
                 dataUrl = imageToCanvasDataUrl(sourceImg);
+            }
+
+            if (!dataUrl) {
+                dataUrl = await fetchExternalDataUrl(absoluteUrl);
             }
 
             if (dataUrl) {
@@ -608,12 +824,18 @@ function removeUnwantedControls(root) {
         'script, noscript, [data-testid*="copy"], ' +
             '[data-testid*="vote"], [aria-label="Copy"], ' +
             '[aria-label="Copy code"], [aria-label*="Read aloud"], ' +
-            '[aria-label*="Good response"], [aria-label*="Bad response"]'
+            '[aria-label*="Good response"], [aria-label*="Bad response"], ' +
+            '[aria-label*="Download this image"], [aria-label*="Edit image"]'
     ).forEach(element => element.remove());
 
     root.querySelectorAll("button").forEach(btn => {
         if (btn.querySelector("img, canvas, table, pre, math, svg.flowchart, svg[id*='mermaid']")) {
-            btn.replaceWith(...btn.childNodes);
+            const wrapper = document.createElement("div");
+            if (btn.className) wrapper.className = btn.className;
+            const inlineStyle = btn.getAttribute("style");
+            if (inlineStyle) wrapper.setAttribute("style", inlineStyle);
+            wrapper.append(...btn.childNodes);
+            btn.replaceWith(wrapper);
         } else {
             btn.remove();
         }
@@ -925,26 +1147,29 @@ async function captureAnswer() {
     const pageIsDark = isPageDarkMode();
     const clone = original.cloneNode(true);
 
-    // 1. Preserve Canvas charts & SVG/Mermaid flowcharts (including <foreignObject>)
+    // 1. Snapshot flex/grid directions, multi-column proportions, and cropped media frames
+    preserveStructuralLayout(original, clone);
+
+    // 2. Preserve Canvas charts & SVG/Mermaid flowcharts (including <foreignObject>)
     preserveCanvases(original, clone, pageIsDark);
     preserveSvgChartsAndFlowcharts(original, clone, pageIsDark);
 
-    // 2. Tag ASCII flowcharts & dark code blocks with syntax token colors
+    // 3. Tag ASCII flowcharts & dark code blocks with syntax token colors
     tagAsciiAndCodeBlocks(original, clone);
 
-    // 3. Normalize any dark-mode inline text colors on light paper
+    // 4. Normalize any dark-mode inline text colors on light paper
     normalizeDarkModeInlineColors(original, clone, pageIsDark);
 
-    // 4. Embed images as data URLs
+    // 5. Embed images as data URLs & lock rendered image sizing/aspect ratios
     await embedImages(original, clone);
 
-    // 5. Strip ChatGPT action buttons, scripts, and "ChatGPT said:" headings
+    // 6. Strip ChatGPT action buttons, scripts, and "ChatGPT said:" headings (preserving media wrappers as <div>)
     removeUnwantedControls(clone);
 
-    // 6. Extract ChatGPT's actual stylesheets (Tailwind, prose, typography, tables, KaTeX + woff2 fonts)
+    // 7. Extract ChatGPT's actual stylesheets (Tailwind, prose, typography, tables, KaTeX + woff2 fonts)
     const { css: pageCss, hasCompleteKatexFonts } = await extractPageStylesheets();
 
-    // 7. Keep KaTeX intact when fonts loaded, otherwise promote clean native MathML
+    // 8. Keep KaTeX intact when fonts loaded, otherwise promote clean native MathML
     normalizeMathFallback(clone, hasCompleteKatexFonts);
 
     const html = `<!DOCTYPE html>
@@ -954,19 +1179,21 @@ async function captureAnswer() {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Saved ChatGPT Answer</title>
 <style id="rc-fallback-base">
-  body {
-    font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-    font-size: 15px;
-    line-height: 1.65;
-    color: #0d0d0d;
-    background: #ffffff;
+  @layer rc-fallback {
+    body {
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 15px;
+      line-height: 1.65;
+      color: #0d0d0d;
+      background: #ffffff;
+    }
+    ul { list-style-type: disc; padding-left: 1.65em; }
+    ol { list-style-type: decimal; padding-left: 1.65em; }
+    table { border-collapse: collapse; width: 100%; }
+    th, td { border: 1px solid #d1d5db; padding: 8px 10px; text-align: left; vertical-align: top; }
+    math { font-family: "Cambria Math", "Latin Modern Math", "STIX Two Math", serif; font-size: 1.06em; }
+    math[display="block"] { display: block; margin: 14px auto; text-align: center; font-size: 1.15em; }
   }
-  ul { list-style-type: disc; padding-left: 1.65em; }
-  ol { list-style-type: decimal; padding-left: 1.65em; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { border: 1px solid #d1d5db; padding: 8px 10px; text-align: left; vertical-align: top; }
-  math { font-family: "Cambria Math", "Latin Modern Math", "STIX Two Math", serif; font-size: 1.06em; }
-  math[display="block"] { display: block; margin: 14px auto; text-align: center; font-size: 1.15em; }
 </style>
 <style id="rc-page-stylesheets">
 ${pageCss}
@@ -977,6 +1204,7 @@ ${pageCss}
     margin: 14mm;
   }
   html, body {
+    display: block !important;
     height: auto !important;
     min-height: 0 !important;
     overflow: visible !important;
@@ -992,15 +1220,26 @@ ${pageCss}
   }
   .rc-answer-root, .rc-answer-root * {
     max-width: 100%;
+    box-sizing: border-box;
   }
-  .rc-answer-root [class*="overflow-x"],
-  .rc-answer-root [class*="overflow-auto"],
-  .rc-answer-root [class*="overflow-hidden"] {
+  .rc-answer-root [class*="overflow-x-auto"],
+  .rc-answer-root [class*="overflow-x-scroll"],
+  .rc-answer-root [class*="overflow-y-auto"],
+  .rc-answer-root [class*="overflow-y-scroll"],
+  .rc-answer-root [class*="overflow-auto"] {
     overflow: visible !important;
   }
-  img, svg:not(.katex svg), figure, canvas {
+  .rc-media-frame {
+    overflow: hidden !important;
+  }
+  svg:not(.katex svg), figure, canvas {
     max-width: 100% !important;
     height: auto !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  img {
+    max-width: 100% !important;
     break-inside: avoid;
     page-break-inside: avoid;
   }
