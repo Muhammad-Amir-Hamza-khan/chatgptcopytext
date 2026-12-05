@@ -62,6 +62,20 @@
             border-radius: 8px;
             box-sizing: border-box;
         }
+        body.rc-pdf-rendering #rc-toolbar {
+            display: none !important;
+        }
+        body.rc-pdf-rendering,
+        html:has(body.rc-pdf-rendering) {
+            background: #ffffff !important;
+        }
+        body.rc-pdf-rendering #rc-content {
+            max-width: none !important;
+            margin: 0 !important;
+            padding: 0 !important;
+            border: 0 !important;
+            border-radius: 0 !important;
+        }
         @media print {
             #rc-toolbar {
                 display: none !important;
@@ -83,7 +97,8 @@
     <div id="rc-toolbar">
         <strong>ResponseCloner PDF Preview</strong>
         <span id="status">Loading captured answer...</span>
-        <button id="printBtn">Save as PDF / Print</button>
+        <button id="savePdfBtn">Save as PDF</button>
+        <button id="printBtn" class="secondary">Print Dialog</button>
         <button id="downloadBtn" class="secondary">Download HTML</button>
     </div>
     <main id="rc-content" class="light">Loading...</main>

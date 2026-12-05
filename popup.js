@@ -627,7 +627,7 @@
                     createOpts.windowId = activeWindowId;
                 }
                 chrome.tabs.create(createOpts);
-                setStatusText("Opened PDF Print Preview tab.");
+                setStatusText("Opening PDF preview & saving PDF...");
             };
 
             chrome.storage.local.set(
@@ -643,7 +643,9 @@
             try {
                 webPreviewIframe.contentWindow.focus();
                 webPreviewIframe.contentWindow.print();
-                setStatusText("Print / Save as PDF dialog opened.");
+                setStatusText(
+                    "Print dialog opened (set Destination to 'Save as PDF'). If blocked inside embedded preview, install the Chrome Extension above to save PDF directly."
+                );
                 return;
             } catch {
                 // Fallback to hidden iframe if preview frame failed.
@@ -663,9 +665,13 @@
             try {
                 iframe.contentWindow.focus();
                 iframe.contentWindow.print();
-                setStatusText("Print / Save as PDF dialog opened.");
+                setStatusText(
+                    "Print dialog opened (set Destination to 'Save as PDF')."
+                );
             } catch {
-                setStatusText("Could not open print dialog.");
+                setStatusText(
+                    "Print dialog blocked by embedded preview — install the Chrome Extension above to save PDF directly."
+                );
             } finally {
                 setTimeout(() => iframe.remove(), 1000);
             }
